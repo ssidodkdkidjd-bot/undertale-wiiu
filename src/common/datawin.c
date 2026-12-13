@@ -5,20 +5,21 @@ static int dw_parse_form(DwFile *dw) {
     if (b->size < 8 || bk_u32(b, 0) != 0x4D524F46u /* "FORM" */)
         return -1;
     uint32_t form_size = bk_u32(b, 4);
-    if ((uint64_t)form_size + 8 > b->size)
+    if (form_size > UINT32_MAX - 8u || (size_t)form_size != b->size - 8u)
         return -2;
 
+    uint32_t end = form_size + 8u;
     uint32_t off = 8;
     dw->nchunks = 0;
-    while (off + 8 <= form_size + 8 && dw->nchunks < DW_MAX_CHUNKS) {
+    while (off < end) {
+        if (end - off < 8u || dw->nchunks == DW_MAX_CHUNKS)
+            return -3;
         DwChunk *c = &dw->chunks[dw->nchunks];
-        uint32_t magic = bk_u32(b, off);
-        for (int i = 0; i < 4; i++)
-            c->name[i] = (char)(magic >> (8 * i));
+        memcpy(c->name, b->data + off, 4);
         c->name[4] = 0;
-        c->size = bk_u32(b, off + 4);
-        c->offset = off + 8;
-        if (!bk_in(b, c->offset, c->size))
+        c->size = bk_u32(b, off + 4u);
+        c->offset = off + 8u;
+        if (c->size > end - c->offset)
             return -3;
         dw->nchunks++;
         off = c->offset + c->size;
