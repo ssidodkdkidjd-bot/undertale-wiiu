@@ -1,5 +1,7 @@
 # GML runner for Wii U
 
+**AI disclosure:** This Wii U runner and its test tools were made with AI.
+
 An independent C implementation of a small GameMaker bytecode interpreter. The goal is to run a separately owned copy of Undertale on an Aroma-equipped Wii U. This prototype cannot launch the game. It includes no game code, assets, or audio and does not reuse an existing runner.
 
 ## Current milestone
