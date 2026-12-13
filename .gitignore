@@ -1,0 +1,7 @@
+/build*/
+/gmlrun
+*.win
+*.rpx
+*.wuhb
+*.elf
+__pycache__/
