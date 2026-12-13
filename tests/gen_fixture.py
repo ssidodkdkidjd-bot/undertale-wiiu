@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Generate a synthetic data.win (bytecode v15) fixture.
+
+Hand-assembles GML bytecode per docs/format.md. No game content here: the
+fixture is our own mini "game" with two scripts and three variables, built to
+exercise the parser and VM.
+"""
+import struct
+import sys
+
+I16 = 15
+I32 = 2
+F64 = 0
+BOOL = 4
+VAR = 5
+STR = 6
+
+INST_SELF = -1
+INST_GLOBAL = -5
+INST_LOCAL = -7
+
+VT_NORMAL = 0xA0
+
+
+class Asm:
+    def __init__(self):
+        self.buf = bytearray()
+        self.base = 0  # absolute offset of buf[0], set at layout time
+        self.var_sites = {}   # name -> [absolute block2 addresses]
+        self.func_sites = {}  # name -> [absolute block2 addresses]
+
+    def addr(self):
+        return self.base + len(self.buf)
+
+    def emit(self, *bs):
+        self.buf += bytes(bs)
+
+    def ref_block(self, kind, name):
+        """Emit a 4-byte reference block; record the site for chain patching."""
+        site = self.addr()
+        self.emit(VT_NORMAL if kind == 'var' else 0, 0, 0, 0)
+        table = self.var_sites if kind == 'var' else self.func_sites
+        table.setdefault(name, []).append(site)
+
+    def pushi16(self, v):
+        self.emit(v & 0xFF, (v >> 8) & 0xFF, I16, 0x84)
+
+    def pushcst_i32(self, v):
+        self.emit(0, 0, I32, 0xC0)
+        self.buf += struct.pack('<i', v)
+
+    def pushcst_f64(self, v):
+        self.emit(0, 0, F64, 0xC0)
+        self.buf += struct.pack('<d', v)
+
+    def pushcst_str(self, ptr):
+        self.emit(0, 0, STR, 0xC0)
+        self.buf += struct.pack('<I', ptr)
+
+    def pushvar(self, op, inst, name):
+        self.emit(inst & 0xFF, (inst >> 8) & 0xFF, VAR, op)
+        self.ref_block('var', name)
+
+    def pop(self, inst, name, types=(I32 | VAR << 4)):
+        self.emit(types & 0xFF, inst & 0xFF, (inst >> 8) & 0xFF, 0x45)
+        self.ref_block('var', name)
+
+    def binop(self, op, t1=I32, t2=I32):
+        self.emit(0, 0, (t1 | t2 << 4) & 0xFF, op)
+
+    def add(self, t1=I32, t2=I32): self.binop(0x0C, t1, t2)
+    def mul(self, t1=I32, t2=I32): self.binop(0x08, t1, t2)
+
+    def cmp(self, cmptype, t1=I32, t2=I32):
+        self.emit(0, cmptype, (t1 | t2 << 4) & 0xFF, 0x15)
+
+    def branch(self, op, off):
+        self.buf += struct.pack("<i", off)[0:3]
+        self.emit(op)
+
+    def call(self, argc, name, rettype=I32):
+        self.emit(argc & 0xFF, (argc >> 8) & 0xFF, rettype, 0xD9)
+        self.ref_block('func', name)
+
+    def ret(self, t=I32): self.emit(0, 0, t, 0x9C)
+    def exit(self): self.emit(0, 0, 0, 0x9D)
+    def popz(self, t=I32): self.emit(0, 0, t, 0x9E)
+
+
+def patch_chains(buf, base, sites):
+    """Patch next-occurrence offsets. `sites` are relative to the script's
+    bytecode buffer; `base` is that buffer's offset within `buf`."""
+    for name, addrs in sites.items():
+        for i, a in enumerate(addrs):
+            nxt = 0 if i + 1 == len(addrs) else (addrs[i + 1] - a) // 4
+            rel = base + a
+            buf[rel + 1:rel + 4] = struct.pack("<i", nxt)[0:3]
+
+
+def build():
+    # ---- assemble scripts (addresses fixed after layout) ----
+    add = Asm()
+    add.pushvar(0xC1, INST_LOCAL, 'argument0')
+    add.pushvar(0xC1, INST_LOCAL, 'argument1')
+    add.add()
+    add.ret()
+
+    main = Asm()
+    main.pushi16(40)
+    main.pushi16(2)
+    main.call(2, 'gml_Script_add')
+    main.pushcst_i32(7)
+    main.mul()
+    main.pop(INST_GLOBAL, 'g_x')
+    main.pushvar(0xC2, INST_GLOBAL, 'g_x')
+    main.pushcst_i32(1)
+    main.add()
+    main.popz()
+    main.pushvar(0xC2, INST_GLOBAL, 'g_x')
+    main.pushcst_i32(294)
+    main.cmp(3)  # EQ
+    main.branch(0xB8, 0)  # bf -> placeholder, patched below
+    bf_site = len(main.buf) - 4
+    main.pushcst_str(0)  # placeholder, patched with string ptr later
+    str_hello_site = len(main.buf) - 4
+    main.pushcst_str(0)
+    str_world_site = len(main.buf) - 4
+    main.add(STR, STR)
+    main.ret(STR)
+    skip_addr = len(main.buf)
+    main.pushi16(0)
+    main.ret()
+
+    # patch bf: branch offset is relative to the branch instruction, in blocks
+    bf_off = (skip_addr - bf_site) // 4
+    main.buf[bf_site:bf_site + 3] = struct.pack("<i", bf_off)[0:3]
+
+    # ---- layout ----
+    # FORM header (8) | GEN8 | CODE | VARI | FUNC | STRG
+    strings = [
+        'fixture.win', 'Default', 'gmlvm-fixture', 'GMLVM Fixture',
+        'gml_Script_add', 'gml_Script_main',
+        'argument0', 'argument1', 'g_x',
+        'hello', ' world',
+    ]
+
+    GEN8_SIZE = 104
+
+    def chunk(name, body):
+        return name + struct.pack('<I', len(body)) + body
+
+    gen8 = bytearray(GEN8_SIZE)
+    # string pointers patched once STRG is placed
+    struct.pack_into('<II', gen8, 12, 100006, 10000000)  # lastObj/lastTile (arbitrary)
+    struct.pack_into('<I', gen8, 20, 586952641)          # game id
+    struct.pack_into('<IIII', gen8, 44, 1, 0, 0, 0)      # version 1.0.0.0
+    struct.pack_into('<II', gen8, 60, 640, 480)          # window
+
+    # CODE: pointer list + entries + bytecode
+    ncode = 2
+    code_hdr = 4 + 4 * ncode
+    e_add = code_hdr
+    e_main = e_add + 20
+    bc_add = e_main + 20
+    bc_main = bc_add + len(add.buf)
+    code_body = bytearray(code_hdr + 20 * ncode + len(add.buf) + len(main.buf))
+    struct.pack_into('<I', code_body, 0, ncode)
+
+    # VARI: 3 entries, 20 bytes each, pointer list
+    varnames = ['argument0', 'argument1', 'g_x']
+    nvari = len(varnames)
+    vari_body = bytearray(4 + 4 * nvari + 20 * nvari)
+    struct.pack_into('<I', vari_body, 0, nvari)
+
+    # FUNC: flat 12-byte records
+    funcnames = ['gml_Script_add', 'gml_Script_main']
+    func_body = bytearray(12 * len(funcnames))
+
+    # STRG: pointer list + length-prefixed strings
+    strg_body = bytearray()
+    strg_body += struct.pack('<I', len(strings))
+    offs_pos = len(strg_body)
+    strg_body += b'\0' * (4 * len(strings))
+    str_ptrs = []
+    for s in strings:
+        b = s.encode()
+        rec = struct.pack('<I', len(b)) + b + b'\0'
+        str_ptrs.append(None)  # patched after placement
+        strg_body += rec
+
+    chunks = [
+        (b'GEN8', gen8),
+        (b'CODE', code_body),
+        (b'VARI', vari_body),
+        (b'FUNC', func_body),
+        (b'STRG', strg_body),
+    ]
+
+    # compute absolute offsets
+    pos = 8
+    chunk_offsets = {}
+    for name, body in chunks:
+        chunk_offsets[name] = pos + 8
+        pos += 8 + len(body)
+
+    # place strings
+    strg_abs = chunk_offsets[b'STRG']
+    cursor = strg_abs + 4 + 4 * len(strings)
+    str_abs = []
+    for s in strings:
+        b = s.encode()
+        str_abs.append(cursor + 4)  # pointer -> chars
+        cursor += 4 + len(b) + 1
+    sidx = {s: a for s, a in zip(strings, str_abs)}
+    # STRG offset table points at each string's length word; string
+    # references elsewhere point at the chars (length word at ptr-4)
+    for i in range(len(strings)):
+        struct.pack_into('<I', strg_body, 4 + 4 * i, str_abs[i] - 4)
+
+    # GEN8 string fields
+    struct.pack_into('<I', gen8, 4, sidx['fixture.win'])
+    struct.pack_into('<I', gen8, 8, sidx['Default'])
+    struct.pack_into('<I', gen8, 40, sidx['gmlvm-fixture'])
+    struct.pack_into('<I', gen8, 100, sidx['GMLVM Fixture'])
+
+    # CODE entries + bytecode placement (sites stay buffer-relative; the
+    # absolute base is applied when chains and VARI/FUNC records are written)
+    code_abs = chunk_offsets[b'CODE']
+    add.base = code_abs + bc_add
+    main.base = code_abs + bc_main
+
+    struct.pack_into('<I', code_body, 4, code_abs + e_add)
+    struct.pack_into('<I', code_body, 8, code_abs + e_main)
+
+    def entry(off, name_ptr, code, base, locals_, args_):
+        struct.pack_into('<I', code_body, off, name_ptr)
+        struct.pack_into('<I', code_body, off + 4, len(code))
+        struct.pack_into('<HH', code_body, off + 8, locals_, args_)
+        struct.pack_into('<i', code_body, off + 12,
+                         base - (code_abs + off + 12))
+        struct.pack_into('<I', code_body, off + 16, base)
+
+    entry(e_add, sidx['gml_Script_add'], add.buf, add.base, 0, 2)
+    entry(e_main, sidx['gml_Script_main'], main.buf, main.base, 0, 0)
+    code_body[bc_add:bc_add + len(add.buf)] = add.buf
+    code_body[bc_main:bc_main + len(main.buf)] = main.buf
+
+    # patch string constants in main
+    rel = str_hello_site
+    code_body[bc_main + rel:bc_main + rel + 4] = struct.pack('<I', sidx['hello'])
+    rel = str_world_site
+    code_body[bc_main + rel:bc_main + rel + 4] = struct.pack('<I', sidx[' world'])
+
+    # patch reference chains (offsets are deltas, so relative sites work)
+    for asm, bc in ((add, bc_add), (main, bc_main)):
+        patch_chains(code_body, bc, asm.var_sites)
+        patch_chains(code_body, bc, asm.func_sites)
+
+    # VARI entries
+    vari_abs = chunk_offsets[b'VARI']
+    for i, name in enumerate(varnames):
+        sites = sorted([add.base + a for a in add.var_sites.get(name, [])] +
+                       [main.base + a for a in main.var_sites.get(name, [])])
+        e = 4 + 4 * nvari + 20 * i
+        struct.pack_into('<I', vari_body, 4 + 4 * i, vari_abs + e)
+        struct.pack_into('<I', vari_body, e, sidx[name])
+        struct.pack_into('<II', vari_body, e + 4, 0, 0)
+        struct.pack_into('<I', vari_body, e + 12, len(sites))
+        struct.pack_into('<I', vari_body, e + 16, sites[0] if sites else 0)
+
+    # FUNC entries
+    for i, name in enumerate(funcnames):
+        sites = sorted([add.base + a for a in add.func_sites.get(name, [])] +
+                       [main.base + a for a in main.func_sites.get(name, [])])
+        struct.pack_into('<I', func_body, 12 * i, sidx[name])
+        struct.pack_into('<I', func_body, 12 * i + 4, len(sites))
+        struct.pack_into('<I', func_body, 12 * i + 8, sites[0] if sites else 0)
+
+    out = bytearray()
+    body = b''.join(chunk(n, b) for n, b in chunks)
+    out += b'FORM' + struct.pack('<I', len(body)) + body
+    return bytes(out)
+
+
+if __name__ == '__main__':
+    data = build()
+    path = sys.argv[1] if len(sys.argv) > 1 else 'tests/fixture.win'
+    with open(path, 'wb') as f:
+        f.write(data)
+    print(f'wrote {path} ({len(data)} bytes)')
