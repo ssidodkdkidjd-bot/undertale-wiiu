@@ -1,0 +1,698 @@
+#include "gmlvm.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+
+#define VM_STACK_MAX 4096
+#define VM_DEPTH_MAX 64
+#define VM_VARS_MAX 4096
+#define VM_SITES_MAX 16384
+#define VM_BUILTINS_MAX 256
+#define VM_HEAP_INIT (1 << 16)
+#define VM_BUDGET 10000000u
+
+/* variable/function reference site kinds */
+#define SITE_VAR 0
+#define SITE_FUNC 1
+
+typedef struct {
+    char *name;      /* owned copy */
+    int is_local;    /* resolved with InstanceType -7 at least once */
+    VmVal value;     /* globals/self-core storage */
+} VmVar;
+
+typedef struct {
+    uint32_t addr;   /* absolute address of the reference block (block 2) */
+    int kind;        /* SITE_VAR / SITE_FUNC */
+    int id;          /* var id or function id */
+} VmSite;
+
+typedef struct {
+    char *name;
+    int min_args;
+    VmBuiltinFn fn;
+    void *ctx;
+    int32_t code_index; /* >= 0: script in CODE chunk; -1: native builtin */
+} VmFunc;
+
+typedef struct {
+    uint32_t code_off, code_len;
+    uint32_t entry_off;
+    int nlocals_decl;
+    VmVal args[16];
+    int nargs;
+    VmVal *locals;   /* parallel to vm->vars, sparse by var id */
+    int locals_cap;
+} VmFrame;
+
+struct Vm {
+    DwFile *dw;
+
+    VmVal stack[VM_STACK_MAX];
+    int sp;
+
+    VmVar vars[VM_VARS_MAX];
+    int nvars;
+
+    VmSite sites[VM_SITES_MAX];
+    int nsites;
+
+    VmFunc funcs[VM_BUILTINS_MAX];
+    int nfuncs;
+
+    char *heap;      /* produced strings */
+    size_t heap_used, heap_cap;
+
+    uint32_t budget;
+    char error[160];
+
+    int depth_guard;
+
+    int32_t env[64]; /* pushenv/popenv stack */
+    int env_sp;
+};
+
+/* ---------------------------------------------------------------- values */
+
+VmVal vm_real(double d) { VmVal v; v.tag = VT_F64; v.f = d; v.i = 0; v.s = 0; return v; }
+VmVal vm_int(int64_t i) { VmVal v; v.tag = VT_I32; v.f = 0; v.i = i; v.s = 0; return v; }
+static VmVal vm_undef(void) { VmVal v; v.tag = VT_UNDEF; v.f = 0; v.i = 0; v.s = 0; return v; }
+
+static int vm_fail(Vm *vm, const char *msg, uint32_t pc) {
+    snprintf(vm->error, sizeof vm->error, "%s (pc=0x%06x)", msg, pc);
+    return -1;
+}
+
+const char *vm_string(const Vm *vm, VmVal v) {
+    if (v.tag == VT_STR_PTR)
+        return dw_str(vm->dw, v.s);
+    if (v.tag == VT_STR_ID && v.s < vm->heap_used)
+        return vm->heap + v.s;
+    return 0;
+}
+
+VmVal vm_cstr(Vm *vm, const char *s) {
+    size_t n = strlen(s) + 1;
+    if (vm->heap_used + n > vm->heap_cap) {
+        size_t nc = (vm->heap_cap + n) * 2;
+        char *nh = realloc(vm->heap, nc);
+        if (!nh) return vm_undef();
+        vm->heap = nh;
+        vm->heap_cap = nc;
+    }
+    VmVal v = vm_undef();
+    v.tag = VT_STR_ID;
+    v.s = (uint32_t)vm->heap_used;
+    memcpy(vm->heap + vm->heap_used, s, n);
+    vm->heap_used += n;
+    return v;
+}
+
+double vm_to_real(const Vm *vm, VmVal v) {
+    switch (v.tag) {
+    case VT_F64: return v.f;
+    case VT_I32: case VT_I64: return (double)v.i;
+    case VT_STR_PTR: case VT_STR_ID: {
+        const char *s = vm_string(vm, v);
+        return s ? atof(s) : 0;
+    }
+    default: return 0;
+    }
+}
+
+int64_t vm_to_int(const Vm *vm, VmVal v) {
+    switch (v.tag) {
+    case VT_F64: return (int64_t)v.f;
+    case VT_I32: case VT_I64: return v.i;
+    case VT_STR_PTR: case VT_STR_ID: {
+        const char *s = vm_string(vm, v);
+        return s ? atoll(s) : 0;
+    }
+    default: return 0;
+    }
+}
+
+static int vm_truth(Vm *vm, VmVal v) { return vm_to_real(vm, v) >= 0.5; }
+
+/* ---------------------------------------------------------------- setup */
+
+Vm *vm_create(DwFile *dw) {
+    Vm *vm = calloc(1, sizeof(Vm));
+    if (!vm) return 0;
+    vm->dw = dw;
+    vm->heap_cap = VM_HEAP_INIT;
+    vm->heap = malloc(vm->heap_cap);
+    vm->heap[0] = 0;
+    vm->heap_used = 1;
+    return vm;
+}
+
+void vm_destroy(Vm *vm) {
+    if (!vm) return;
+    for (int i = 0; i < vm->nvars; i++) free(vm->vars[i].name);
+    for (int i = 0; i < vm->nfuncs; i++) free(vm->funcs[i].name);
+    free(vm->heap);
+    free(vm);
+}
+
+int vm_get_error(const Vm *vm, char *buf, size_t n) {
+    if (!vm->error[0]) return 0;
+    snprintf(buf, n, "%s", vm->error);
+    return 1;
+}
+
+static int vm_intern_var(Vm *vm, const char *name, int is_local) {
+    for (int i = 0; i < vm->nvars; i++)
+        if (strcmp(vm->vars[i].name, name) == 0) {
+            if (is_local) vm->vars[i].is_local = 1;
+            return i;
+        }
+    if (vm->nvars >= VM_VARS_MAX) return -1;
+    VmVar *v = &vm->vars[vm->nvars];
+    v->name = strdup(name);
+    v->is_local = is_local;
+    v->value = vm_undef();
+    return vm->nvars++;
+}
+
+static int vm_add_func(Vm *vm, const char *name, int min_args, VmBuiltinFn fn,
+                       void *ctx, int32_t code_index) {
+    for (int i = 0; i < vm->nfuncs; i++)
+        if (strcmp(vm->funcs[i].name, name) == 0) {
+            if (fn) { vm->funcs[i].fn = fn; vm->funcs[i].ctx = ctx; }
+            if (code_index >= 0) vm->funcs[i].code_index = code_index;
+            return i;
+        }
+    if (vm->nfuncs >= VM_BUILTINS_MAX) return -1;
+    VmFunc *f = &vm->funcs[vm->nfuncs];
+    f->name = strdup(name);
+    f->min_args = min_args;
+    f->fn = fn;
+    f->ctx = ctx;
+    f->code_index = code_index;
+    return vm->nfuncs++;
+}
+
+int vm_register_builtin(Vm *vm, const char *name, int min_args,
+                        VmBuiltinFn fn, void *ctx) {
+    return vm_add_func(vm, name, min_args, fn, ctx, -1) < 0 ? -1 : 0;
+}
+
+static int vm_add_site(Vm *vm, uint32_t addr, int kind, int id) {
+    if (vm->nsites >= VM_SITES_MAX) return -1;
+    VmSite *s = &vm->sites[vm->nsites++];
+    s->addr = addr;
+    s->kind = kind;
+    s->id = id;
+    return 0;
+}
+
+static const VmSite *vm_find_site(const Vm *vm, uint32_t addr, int kind) {
+    for (int i = 0; i < vm->nsites; i++)
+        if (vm->sites[i].addr == addr && vm->sites[i].kind == kind)
+            return &vm->sites[i];
+    return 0;
+}
+
+/* Walk one reference chain: first_address points at a reference block
+   (block 2 of a push/pop/call instruction). Each block: u8 type + i24 next
+   (in blocks). */
+static int vm_walk_chain(Vm *vm, uint32_t first, uint32_t occurrences,
+                         int kind, int id) {
+    uint32_t a = first;
+    uint32_t left = occurrences ? occurrences : 0x1000000u;
+    while (a && left--) {
+        if (!bk_in(&vm->dw->file, a, 4))
+            return vm_fail(vm, "reference chain out of bounds", a);
+        if (vm_add_site(vm, a, kind, id))
+            return vm_fail(vm, "too many reference sites", a);
+        int32_t next = bk_i24(&vm->dw->file, a + 1);
+        if (!next)
+            break;
+        a = a + (uint32_t)next * 4u;
+    }
+    return 0;
+}
+
+int vm_link(Vm *vm) {
+    DwFile *dw = vm->dw;
+    /* functions first: script names resolve to CODE entries */
+    for (uint32_t i = 0;; i++) {
+        DwRefDef rd;
+        if (dw_func_def(dw, i, &rd))
+            break;
+        const char *fname = dw_str(dw, rd.name);
+        if (!fname)
+            break;
+        int32_t code_index = -1;
+        for (uint32_t c = 0; c < dw->code_count; c++) {
+            DwCodeEntry ce;
+            if (dw_code_entry(dw, c, &ce))
+                break;
+            const char *cn = dw_str(dw, ce.name);
+            if (cn && strcmp(cn, fname) == 0) {
+                code_index = (int32_t)c;
+                break;
+            }
+        }
+        int id = vm_add_func(vm, fname, 0, 0, 0, code_index);
+        if (id < 0)
+            return vm_fail(vm, "function table full", 0);
+        if (vm_walk_chain(vm, rd.first_address, rd.occurrences, SITE_FUNC, id))
+            return -1;
+    }
+    /* variables */
+    for (uint32_t i = 0; i < dw->vari_count; i++) {
+        DwRefDef rd;
+        if (dw_vari_def(dw, i, &rd))
+            return vm_fail(vm, "bad VARI entry", i);
+        const char *vname = dw_str(dw, rd.name);
+        if (!vname)
+            return vm_fail(vm, "bad VARI name", i);
+        /* local if any use site has InstanceType -7; the chain block carries
+           the variable type only, so we check the instruction block (block 1
+           sits 4 bytes before the reference block). */
+        int is_local = 0;
+        if (bk_in(&dw->file, rd.first_address, 8)) {
+            int16_t inst = bk_i16(&dw->file, rd.first_address - 4 + 1);
+            is_local = (inst == -7);
+        }
+        int id = vm_intern_var(vm, vname, is_local);
+        if (id < 0)
+            return vm_fail(vm, "variable table full", 0);
+        if (vm_walk_chain(vm, rd.first_address, rd.occurrences, SITE_VAR, id))
+            return -1;
+    }
+    return 0;
+}
+
+/* ---------------------------------------------------------------- stack */
+
+static int vm_push(Vm *vm, VmVal v) {
+    if (vm->sp >= VM_STACK_MAX) return vm_fail(vm, "stack overflow", 0);
+    vm->stack[vm->sp++] = v;
+    return 0;
+}
+static VmVal vm_pop(Vm *vm) {
+    if (vm->sp <= 0) { snprintf(vm->error, sizeof vm->error, "stack underflow"); return vm_undef(); }
+    return vm->stack[--vm->sp];
+}
+static VmVal vm_peek(Vm *vm) {
+    if (vm->sp <= 0) { snprintf(vm->error, sizeof vm->error, "stack underflow"); return vm_undef(); }
+    return vm->stack[vm->sp - 1];
+}
+
+/* ------------------------------------------------------- variable access */
+
+static VmVal vm_var_get(Vm *vm, VmFrame *fr, int var_id) {
+    VmVar *v = &vm->vars[var_id];
+    if (v->is_local && fr) {
+        if (var_id < fr->locals_cap && fr->locals[var_id].tag != VT_UNDEF)
+            return fr->locals[var_id];
+        return vm_undef();
+    }
+    return v->value;
+}
+
+static void vm_var_set(Vm *vm, VmFrame *fr, int var_id, VmVal val) {
+    VmVar *v = &vm->vars[var_id];
+    if (v->is_local && fr) {
+        if (var_id >= fr->locals_cap) {
+            int nc = var_id + 16;
+            VmVal *nl = realloc(fr->locals, sizeof(VmVal) * (size_t)nc);
+            if (!nl) return;
+            for (int i = fr->locals_cap; i < nc; i++) nl[i] = vm_undef();
+            fr->locals = nl;
+            fr->locals_cap = nc;
+        }
+        fr->locals[var_id] = val;
+        return;
+    }
+    v->value = val;
+}
+
+/* "argument0".."argument15" are builtin variables bound to the call frame. */
+static int vm_argument_index(const char *name) {
+    if (strncmp(name, "argument", 8) != 0)
+        return -1;
+    const char *p = name + 8;
+    if (!*p) return -1;
+    int n = 0;
+    while (*p) {
+        if (*p < '0' || *p > '9') return -1;
+        n = n * 10 + (*p - '0');
+        p++;
+    }
+    return n <= 15 ? n : -1;
+}
+
+/* ------------------------------------------------------------ exec */
+
+static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
+                   VmVal *ret);
+
+static int vm_invoke_func(Vm *vm, int func_id, const VmVal *args, int argc,
+                          VmVal *ret, uint32_t pc) {
+    VmFunc *f = &vm->funcs[func_id];
+    if (f->code_index >= 0)
+        return vm_exec(vm, f->code_index, args, argc, ret);
+    if (f->fn)
+        return f->fn(vm, args, argc, ret, f->ctx);
+    snprintf(vm->error, sizeof vm->error,
+             "unresolved function '%s' (pc=0x%06x)", f->name, pc);
+    return -1;
+}
+
+/* numeric/string binary op */
+static int vm_binop(Vm *vm, uint32_t op, uint32_t types, uint32_t pc) {
+    (void)types;
+    VmVal b = vm_pop(vm), a = vm_pop(vm);
+    if (vm->error[0]) return -1;
+
+    if (op == 0x0C && (a.tag == VT_STR_PTR || a.tag == VT_STR_ID ||
+                       b.tag == VT_STR_PTR || b.tag == VT_STR_ID)) {
+        /* add with a string operand is concatenation */
+        char abuf[64], bbuf[64];
+        const char *as = vm_string(vm, a);
+        const char *bs = vm_string(vm, b);
+        if (!as) { snprintf(abuf, sizeof abuf, "%g", vm_to_real(vm, a)); as = abuf; }
+        if (!bs) { snprintf(bbuf, sizeof bbuf, "%g", vm_to_real(vm, b)); bs = bbuf; }
+        char *cat = malloc(strlen(as) + strlen(bs) + 1);
+        strcpy(cat, as);
+        strcat(cat, bs);
+        VmVal r = vm_cstr(vm, cat);
+        free(cat);
+        return vm_push(vm, r);
+    }
+
+    switch (op) {
+    case 0x08: case 0x09: case 0x0C: case 0x0D: {
+        double x = vm_to_real(vm, a), y = vm_to_real(vm, b), r = 0;
+        if (op == 0x08) r = x * y;
+        else if (op == 0x09) r = x / y;
+        else if (op == 0x0C) r = x + y;
+        else r = x - y;
+        return vm_push(vm, vm_real(r));
+    }
+    case 0x0A: { /* rem: C-style remainder, sign of dividend */
+        double x = vm_to_real(vm, a), y = vm_to_real(vm, b);
+        return vm_push(vm, vm_real(fmod(x, y)));
+    }
+    case 0x0B: { /* mod: GML modulo, sign of divisor */
+        double x = vm_to_real(vm, a), y = vm_to_real(vm, b);
+        double r = fmod(x, y);
+        if (r != 0 && ((r < 0) != (y < 0))) r += y;
+        return vm_push(vm, vm_real(r));
+    }
+    case 0x0E: case 0x0F: case 0x10: case 0x13: case 0x14: {
+        int64_t x = vm_to_int(vm, a), y = vm_to_int(vm, b), r = 0;
+        if (op == 0x0E) r = x & y;
+        else if (op == 0x0F) r = x | y;
+        else if (op == 0x10) r = x ^ y;
+        else if (op == 0x13) r = x << (y & 63);
+        else r = x >> (y & 63);
+        return vm_push(vm, vm_int(r));
+    }
+    default:
+        return vm_fail(vm, "bad binop", pc);
+    }
+}
+
+static int vm_cmp(Vm *vm, uint32_t block, uint32_t pc) {
+    int cmp_type = (int)((block >> 8) & 0xFF);
+    VmVal b = vm_pop(vm), a = vm_pop(vm);
+    if (vm->error[0]) return -1;
+    int r = 0;
+    const char *as = vm_string(vm, a);
+    const char *bs = vm_string(vm, b);
+    if (as && bs) {
+        int c = strcmp(as, bs);
+        r = (cmp_type == 1) ? c < 0 : (cmp_type == 2) ? c <= 0
+            : (cmp_type == 3) ? c == 0 : (cmp_type == 4) ? c != 0
+            : (cmp_type == 5) ? c >= 0 : c > 0;
+    } else {
+        double x = vm_to_real(vm, a), y = vm_to_real(vm, b);
+        r = (cmp_type == 1) ? x < y : (cmp_type == 2) ? x <= y
+            : (cmp_type == 3) ? x == y : (cmp_type == 4) ? x != y
+            : (cmp_type == 5) ? x >= y : x > y;
+    }
+    return vm_push(vm, vm_int(r));
+}
+
+static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
+                   VmVal *ret) {
+    DwCodeEntry ce;
+    if (dw_code_entry(vm->dw, (uint32_t)code_index, &ce))
+        return vm_fail(vm, "bad code entry", 0);
+    if (vm->depth_guard >= VM_DEPTH_MAX)
+        return vm_fail(vm, "call depth exceeded", 0);
+
+    VmFrame fr;
+    memset(&fr, 0, sizeof fr);
+    fr.code_off = ce.code_offset;
+    fr.code_len = ce.length;
+    fr.entry_off = ce.entry_offset;
+    fr.nlocals_decl = ce.locals_count;
+    fr.nargs = nargs > 16 ? 16 : nargs;
+    for (int i = 0; i < fr.nargs; i++) fr.args[i] = args[i];
+
+    const Buf *b = &vm->dw->file;
+    uint32_t pc = ce.code_offset;
+    uint32_t end = ce.code_offset + ce.length;
+    int rc = -1;
+    vm->depth_guard++;
+
+    while (pc < end) {
+        if (!vm->budget--) {
+            vm_fail(vm, "instruction budget exhausted", pc);
+            goto out;
+        }
+        uint32_t block = bk_u32(b, pc);
+        uint32_t op = block >> 24;
+        uint32_t types = (block >> 16) & 0xFF;
+        uint32_t adv = 4;
+
+        switch (op) {
+        case 0x07: { /* conv */
+            VmVal v = vm_pop(vm);
+            int to = (int)(types >> 4);
+            VmVal r = v;
+            if (to == 0) { r = vm_real(vm_to_real(vm, v)); }
+            else if (to == 1) { r = vm_real((float)vm_to_real(vm, v)); }
+            else if (to == 2 || to == 4) { r = vm_int((int32_t)vm_to_int(vm, v)); r.tag = VT_I32; }
+            else if (to == 3) { r = vm_int(vm_to_int(vm, v)); r.tag = VT_I64; }
+            else if (to == 6) {
+                if (!vm_string(vm, v)) {
+                    char nb[64];
+                    snprintf(nb, sizeof nb, "%g", vm_to_real(vm, v));
+                    r = vm_cstr(vm, nb);
+                }
+            }
+            if (vm_push(vm, r)) goto out;
+            break;
+        }
+        case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D:
+        case 0x0E: case 0x0F: case 0x10: case 0x13: case 0x14:
+            if (vm_binop(vm, op, types, pc)) goto out;
+            break;
+        case 0x11: { /* neg */
+            VmVal v = vm_pop(vm);
+            if (vm_push(vm, vm_int(-vm_to_int(vm, v)))) goto out;
+            break;
+        }
+        case 0x12: { /* not */
+            VmVal v = vm_pop(vm);
+            if (vm_push(vm, vm_int(~vm_to_int(vm, v)))) goto out;
+            break;
+        }
+        case 0x15:
+            if (vm_cmp(vm, block, pc)) goto out;
+            break;
+        case 0x45: { /* pop: block1 [types, inst i16, op], block2 reference */
+            uint32_t ref = pc + 4;
+            int16_t inst = (int16_t)((block >> 8) & 0xFFFF);
+            const VmSite *s = vm_find_site(vm, ref, SITE_VAR);
+            VmVal v = vm_pop(vm);
+            if (vm->error[0]) goto out;
+            if (!s) { vm_fail(vm, "unlinked variable store", pc); goto out; }
+            if (inst == -3 || inst == -2) {
+                /* other/all assignment: outside the core model */
+            }
+            vm_var_set(vm, &fr, s->id, v);
+            adv = 8;
+            break;
+        }
+        case 0x86: { /* dup */
+            VmVal v = vm_peek(vm);
+            if (vm->error[0]) goto out;
+            if (vm_push(vm, v)) goto out;
+            break;
+        }
+        case 0x9C: { /* ret */
+            *ret = vm_pop(vm);
+            if (vm->error[0]) goto out;
+            rc = 0;
+            goto out;
+        }
+        case 0x9D: /* exit */
+            *ret = vm_undef();
+            rc = 0;
+            goto out;
+        case 0x9E: /* popz */
+            vm_pop(vm);
+            if (vm->error[0]) goto out;
+            break;
+        case 0xB6: { /* b */
+            int32_t off = bk_i24(b, pc);
+            pc = pc + (uint32_t)(off * 4);
+            if (pc < ce.code_offset || pc > end) {
+                vm_fail(vm, "branch out of range", pc);
+                goto out;
+            }
+            continue;
+        }
+        case 0xB7: case 0xB8: { /* bt / bf */
+            VmVal v = vm_pop(vm);
+            int t = vm_truth(vm, v);
+            if ((op == 0xB7 && t) || (op == 0xB8 && !t)) {
+                int32_t off = bk_i24(b, pc);
+                pc = pc + (uint32_t)(off * 4);
+                if (pc < ce.code_offset || pc > end) {
+                    vm_fail(vm, "branch out of range", pc);
+                    goto out;
+                }
+                continue;
+            }
+            break;
+        }
+        case 0xBA: { /* pushenv: pop instance id onto env stack */
+            VmVal v = vm_pop(vm);
+            if (vm->env_sp < 64)
+                vm->env[vm->env_sp++] = (int32_t)vm_to_int(vm, v);
+            break;
+        }
+        case 0xBB: /* popenv */
+            if (vm->env_sp > 0) vm->env_sp--;
+            break;
+        case 0x84: { /* pushi16 */
+            int16_t val = (int16_t)(block & 0xFFFF);
+            VmVal v = vm_int(val);
+            v.tag = VT_I32;
+            if (vm_push(vm, v)) goto out;
+            break;
+        }
+        case 0xC0: case 0xC1: case 0xC2: case 0xC3: { /* push family */
+            int dtype = (int)types;
+            if (op == 0x84) break;
+            if (dtype == 5 || op != 0xC0) {
+                /* variable reference: inst i16 in block1, ref in block2 */
+                uint32_t ref = pc + 4;
+                const VmSite *s = vm_find_site(vm, ref, SITE_VAR);
+                if (!s) { vm_fail(vm, "unlinked variable load", pc); goto out; }
+                const char *vname = vm->vars[s->id].name;
+                int argi = vm_argument_index(vname);
+                VmVal v;
+                if (argi >= 0)
+                    v = argi < fr.nargs ? fr.args[argi] : vm_undef();
+                else
+                    v = vm_var_get(vm, &fr, s->id);
+                if (vm_push(vm, v)) goto out;
+                adv = 8;
+            } else if (dtype == 2 || dtype == 4) { /* i32 / bool */
+                VmVal v = vm_int(bk_i32(b, pc + 4));
+                if (vm_push(vm, v)) goto out;
+                adv = 8;
+            } else if (dtype == 0) { /* double */
+                if (vm_push(vm, vm_real(bk_f64(b, pc + 4)))) goto out;
+                adv = 12;
+            } else if (dtype == 3) { /* int64 */
+                VmVal v = vm_int((int64_t)bk_u64(b, pc + 4));
+                v.tag = VT_I64;
+                if (vm_push(vm, v)) goto out;
+                adv = 12;
+            } else if (dtype == 1) { /* float */
+                uint32_t u = bk_u32(b, pc + 4);
+                float fv;
+                memcpy(&fv, &u, 4);
+                if (vm_push(vm, vm_real(fv))) goto out;
+                adv = 8;
+            } else if (dtype == 6) { /* string */
+                VmVal v = vm_undef();
+                v.tag = VT_STR_PTR;
+                v.s = bk_u32(b, pc + 4);
+                if (!dw_str(vm->dw, v.s)) {
+                    vm_fail(vm, "bad string pointer", pc);
+                    goto out;
+                }
+                if (vm_push(vm, v)) goto out;
+                adv = 8;
+            } else if (dtype == 15) { /* int16 constant via pushcst */
+                VmVal v = vm_int((int16_t)(block & 0xFFFF));
+                if (vm_push(vm, v)) goto out;
+            } else {
+                vm_fail(vm, "unsupported push type", pc);
+                goto out;
+            }
+            break;
+        }
+        case 0xD9: { /* call */
+            int argc = (int)(block & 0xFFFF);
+            uint32_t ref = pc + 4;
+            const VmSite *s = vm_find_site(vm, ref, SITE_FUNC);
+            if (!s) { vm_fail(vm, "unlinked call site", pc); goto out; }
+            VmVal fargs[16];
+            int n = argc > 16 ? 16 : argc;
+            for (int i = n - 1; i >= 0; i--)
+                fargs[i] = vm_pop(vm);
+            if (vm->error[0]) goto out;
+            /* script call: set up args on the callee frame via vm_exec2 */
+            VmVal rv = vm_undef();
+            int crc = vm_invoke_func(vm, s->id, fargs, n, &rv, pc);
+            if (crc) goto out;
+            if (vm_push(vm, rv)) goto out;
+            adv = 8;
+            break;
+        }
+        case 0xFF: { /* break / guard */
+            vm_fail(vm, "break opcode hit", pc);
+            goto out;
+        }
+        default:
+            vm_fail(vm, "unknown opcode", pc);
+            goto out;
+        }
+        pc += adv;
+    }
+    /* fell off the end: implicit exit */
+    *ret = vm_undef();
+    rc = 0;
+out:
+    free(fr.locals);
+    vm->depth_guard--;
+    return rc;
+}
+
+int vm_call_script(Vm *vm, const char *name, const VmVal *args, int argc,
+                   VmVal *ret) {
+    int fid = -1;
+    for (int i = 0; i < vm->nfuncs; i++)
+        if (strcmp(vm->funcs[i].name, name) == 0) { fid = i; break; }
+    if (fid < 0) {
+        /* also allow calling a code entry directly by name */
+        for (uint32_t c = 0; c < vm->dw->code_count; c++) {
+            DwCodeEntry ce;
+            if (dw_code_entry(vm->dw, c, &ce)) break;
+            const char *cn = dw_str(vm->dw, ce.name);
+            if (cn && strcmp(cn, name) == 0) {
+                fid = vm_add_func(vm, name, 0, 0, 0, (int32_t)c);
+                break;
+            }
+        }
+    }
+    if (fid < 0) {
+        snprintf(vm->error, sizeof vm->error, "no such script '%s'", name);
+        return -1;
+    }
+    vm->budget = VM_BUDGET;
+    return vm_invoke_func(vm, fid, args, argc, ret, 0);
+}
