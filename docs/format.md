@@ -1,0 +1,181 @@
+# GameMaker data file format: working notes
+
+These notes describe the prototype and its synthetic test format. Only FORM and the basic GEN8 metadata offsets were cross-checked against multiple references. CODE, VARI, FUNC, string operands and VM semantics are provisional, and the fixtures only prove that the writer and parser agree. The retail bytecode version and compatibility have not been checked. Public format references:
+
+- libgm spec notes, https://docs.rs/libgm/latest/libgm/_spec/index.html
+- "Game Maker Language decompilation (corrected)", https://pcy.ulyssis.be/undertale/decompilation-corrected
+- "Game Maker Studio unpacking (corrected)", https://tomat.dev/undertale/unpacking-corrected
+- panzi's fileformat.md (hex-editor analysis), https://github.com/panzi/cook-serve-hoomans/blob/master/fileformat.md
+
+Clean-room rule for this project: these are format specifications. We do not read or
+reuse the source code of any existing runner (Cinnamon, Butterscotch, gmrunner, ...),
+and we never touch Undertale's game assets. Fixtures in tests/ are synthetic, generated
+by our own scripts.
+
+## Overall structure
+
+Little-endian throughout. The file is an IFF-style chunk container:
+
+    "FORM" u32:form_size            # form_size = file size - 8
+    repeated chunks:
+        char[4] name
+        u32 size                    # content size, excluding this 8-byte header
+        u8[size] content
+
+Chunk order matters (the real runner initializes in file order). Known chunks
+(GMS 1.4): GEN8 OPTN EXTN SOND AGRP SPRT BGND PATH SCPT SHDR FONT TMLN OBJT ROOM
+DAFL TPAG CODE VARI FUNC STRG TXTR AUDO.
+
+## Lists
+
+Two shapes:
+
+- Simple list: u32 count, then count inline elements.
+- Pointer list: u32 count, u32[count] absolute file offsets, then the elements.
+  A null pointer is invalid.
+
+## Strings (STRG)
+
+Pointer list. Each string record is: u32 length (excluding terminator), char[N]
+UTF-8 bytes, NUL. String references elsewhere in the file are absolute u32 offsets
+that point **at the first character**, not at the length word; the length sits 4
+bytes before the pointer.
+
+## GEN8 (bytecode 14/15)
+
+u32-prefixed fields, in order (offsets relative to chunk content start):
+
+    0   u8 debug_flag + u24 pad       (stored as one u32; 0 in practice)
+    4   u32 -> file name (string)
+    8   u32 -> config (string)
+    12  u32 last object id
+    16  u32 last tile id
+    20  u32 game id
+    24  u8[16] guid (4 u32s)
+    40  u32 -> name (string)
+    44  u32 major
+    48  u32 minor
+    52  u32 release
+    56  u32 build
+    60  u32 default window width
+    64  u32 default window height
+    68  u32 info flags
+    72  u8[16] license md5
+    88  u32 license crc32
+    92  u64 timestamp
+    100 u32 -> display name (string)
+    ... later fields (active targets, steam app id, numbers) vary by version;
+        parse defensively against the chunk size.
+
+The GEN8 metadata includes a bytecode-version field in documented layouts. The current fixture and parser instead use a provisional CODE layout probe, which is unreliable for real files. Do not treat it as version detection.
+
+## CODE (prototype fixture layout)
+
+Pointer list of code entries.
+
+Bytecode 14 entry: u32 name(string), u32 length, then bytecode inline.
+
+Bytecode 15 entry (20 bytes):
+
+    0   u32 -> name (string)
+    4   u32 length                  # bytecode size in bytes
+    8   u16 locals_count
+    10  u16 arguments_count
+    12  i32 bytecode_rel_offset     # absolute address of THIS field + value = bytecode start
+    16  u32 bytecode_offset         # absolute offset of bytecode (redundant twin)
+
+The bytecode follows the entry table, inside the CODE chunk.
+
+## VARI / FUNC (prototype fixture layout)
+
+The VM resolves variables and functions at load time through occurrence chains.
+
+VARI (bytecode 15): pointer list of variable definitions:
+    u32 -> name (string)
+    u32 ??? (type info)
+    u32 ??? (instance info)
+    u32 occurrences
+    u32 first_address          # absolute address of the FIRST instruction's
+                               # reference block (block 2 of the push/pop/call)
+
+FUNC (bytecode 15): flat list read until chunk end (no count):
+    u32 -> name (string)
+    u32 occurrences
+    u32 first_address
+
+Chain walking: at each referenced instruction, the reference block is
+    u8 variable_type + u24 next_occurrence_offset (in 4-byte blocks, signed)
+so next address = current address + next_offset * 4. The chain ends after
+`occurrences` entries (offset 0 ends early). Functions have no type byte
+semantics; the same block shape is used.
+
+## Instruction encoding (prototype subset)
+
+Code is a sequence of 32-bit blocks. The **most significant byte** of a block is
+the opcode, i.e. on disk (little-endian) the opcode is the 4th byte of each block.
+Instructions are 1-3 blocks depending on opcode and operand type.
+
+TypePair byte: two 4-bit data types, low nibble = first, high nibble = second.
+
+DataType: 0=Double 1=Float 2=Int32 3=Int64 4=Boolean 5=Variable 6=String 7=Instance 15=Int16
+
+InstanceType (i16): 0=StackTopOrGlobal, -1=Self, -2=Other, -3=All, -4=Noone,
+-5=Global, -7=Local; positive values are object indices.
+
+ComparisonType: 1=LT 2=LTE 3=EQ 4=NEQ 5=GTE 6=GT
+
+Opcodes (bytecode 15):
+
+    0x07 conv   [pad,pad,types,op]                 b = pop; push((second)b)
+    0x08 mul    [pad,pad,types,op]
+    0x09 div    [pad,pad,types,op]
+    0x0A rem    [pad,pad,types,op]                 C-style remainder
+    0x0B mod    [pad,pad,types,op]                 GML mod (sign of divisor)
+    0x0C add    [pad,pad,types,op]                 also string concat
+    0x0D sub    [pad,pad,types,op]
+    0x0E and    [pad,pad,types,op]
+    0x0F or     [pad,pad,types,op]
+    0x10 xor    [pad,pad,types,op]
+    0x11 neg    [pad,pad,type,op]                  two's complement negate
+    0x12 not    [pad,pad,type,op]                  one's complement
+    0x13 shl    [pad,pad,types,op]
+    0x14 shr    [pad,pad,types,op]
+    0x15 cmp    [pad,cmptype,types,op]             comparison per cmptype
+    0x45 pop    [types,inst_lo,inst_hi,op] + block2 = reference
+    0x86 dup    [pad,pad,type,op]
+    0x9C ret    [pad,pad,type,op]                  return pop()
+    0x9D exit   [pad,pad,type,op]                  return no value
+    0x9E popz   [pad,pad,type,op]                  discard pop()
+    0xB6 b      [off0,off1,off2,op]                pc += off*4 (signed i24)
+    0xB7 bt     [off0,off1,off2,op]                if pop() != 0: pc += off*4
+    0xB8 bf     [off0,off1,off2,op]                if pop() == 0: pc += off*4
+    0xBA pushenv [off0,off1,off2,op]
+    0xBB popenv [off0,off1,off2,op]
+    0xC0 pushcst [v0,v1,type,op] (+ extra blocks by type)
+    0xC1 pushloc [inst_lo,inst_hi,type,op] + block2 = reference (local var)
+    0xC2 pushglb [inst_lo,inst_hi,type,op] + block2 = reference (global var)
+    0xC3 pushvar [inst_lo,inst_hi,type,op] + block2 = reference (instance var)
+    0x84 pushi16 [v0,v1,type,op]                   inline i16 constant
+    0xD9 call   [argc_lo,argc_hi,rettype,op] + block2 = function reference
+    0xFF break  [sig_lo,sig_hi,type,op]            guard/debug trap
+
+Push constant operand sizes: Int32/Boolean/String = 1 extra block (u32; String is
+an absolute STRG pointer), Double/Int64 = 2 extra blocks, Int16 inline in block1.
+For push with type Variable (any 0xC0-0xC3), block1 bytes 0-1 are the i16
+InstanceType and block2 is the reference block.
+
+Operand order for binary ops: push a, push b, op  computes  a OP b
+(b is popped first).
+
+Branch offsets are signed 24-bit, counted in 4-byte blocks, relative to the
+branch instruction's own address.
+
+Known open items (to pin down when the user runs real-file probes on their own
+legally-owned copy, or from more spec reading):
+
+- Exact GEN8 tail layout per minor version (we parse defensively).
+- Bytecode 16/17 deltas (v16 changes VARI/FUNC handling, v17 reshapes the code
+  entry) — not implemented.
+- The documented "magic array pop" pattern (block1 06 00 5F 45).
+- pushenv/popenv semantics with instance targets (we keep an env stack; the
+  offset operand's use is deferred until room/instance execution exists).
