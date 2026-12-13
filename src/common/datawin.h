@@ -1,0 +1,78 @@
+/* data.win container parsing: FORM, chunk directory, GEN8, STRG, CODE,
+   VARI and FUNC. Clean-room implementation from docs/format.md. */
+#ifndef DATAWIN_H
+#define DATAWIN_H
+
+#include "bytes.h"
+
+#define DW_MAX_CHUNKS 64
+
+typedef struct {
+    char name[5];
+    uint32_t offset; /* absolute offset of chunk content */
+    uint32_t size;   /* content size */
+} DwChunk;
+
+typedef struct {
+    uint32_t name;        /* absolute offset -> STRG chars */
+    uint32_t length;      /* bytecode length in bytes */
+    uint16_t locals_count;
+    uint16_t arguments_count;
+    uint32_t code_offset; /* absolute offset of bytecode */
+    uint32_t entry_offset;/* absolute offset of this entry */
+} DwCodeEntry;
+
+typedef struct {
+    uint32_t name;
+    uint32_t occurrences;
+    uint32_t first_address;
+} DwRefDef;
+
+typedef struct {
+    Buf file;
+
+    int nchunks;
+    DwChunk chunks[DW_MAX_CHUNKS];
+
+    /* GEN8 */
+    int has_gen8;
+    uint32_t gen8_game_id;
+    uint32_t gen8_major, gen8_minor, gen8_release, gen8_build;
+    uint32_t gen8_window_w, gen8_window_h;
+    uint32_t gen8_name;         /* string ptrs (absolute offsets to chars) */
+    uint32_t gen8_display_name;
+    uint32_t gen8_filename;
+    uint32_t gen8_config;
+
+    /* STRG */
+    uint32_t strg_count;
+    uint32_t strg_offsets_off;  /* absolute offset of the offsets array */
+
+    /* CODE */
+    int code_version;           /* 14 or 15, from entry layout probe */
+    uint32_t code_count;
+    uint32_t code_list_off;     /* absolute offset of pointer array */
+
+    /* VARI / FUNC */
+    uint32_t vari_count, vari_list_off;
+    uint32_t func_count;        /* FUNC is read-until-end; count is derived */
+    uint32_t func_content_off, func_content_size;
+} DwFile;
+
+int dw_open(DwFile *dw, const void *data, size_t size);
+const DwChunk *dw_chunk(const DwFile *dw, const char name[4]);
+
+/* String table. A string pointer is the absolute offset of the first char;
+   the u32 length sits 4 bytes before it. Returns NULL when out of range. */
+const char *dw_str(const DwFile *dw, uint32_t str_ptr);
+uint32_t dw_str_len(const DwFile *dw, uint32_t str_ptr);
+
+/* CODE entries (v14/v15). count comes from dw.code_count. */
+int dw_code_entry(const DwFile *dw, uint32_t index, DwCodeEntry *out);
+
+/* VARI definitions. */
+int dw_vari_def(const DwFile *dw, uint32_t index, DwRefDef *out);
+/* FUNC definitions (flat list, read until chunk end). */
+int dw_func_def(const DwFile *dw, uint32_t index, DwRefDef *out);
+
+#endif
