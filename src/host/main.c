@@ -163,9 +163,14 @@ static int cmd_startup(DwFile *dw, const char *count, const char *first) {
         fprintf(stderr, "startup requires a frame count from 0 to %d\n", STARTUP_MAX_FRAMES);
         return 2;
     }
-    /* Explicit startup order: harness input, not GEN8 room order. */
-    StartupRoom rooms[] = {{"boot", "boot_Create", "boot_Step", "boot_Draw"},
-                           {"alt", "alt_Create", "alt_Step", "alt_Draw"}};
+    /* Explicit startup order and object lists: harness input, not GEN8
+       room order or OBJT records. */
+    StartupObject boot_objs[] = {
+        {"boot", "boot_Create", "boot_Step", "boot_Draw"},
+        {"lamp", "lamp_Create", "lamp_Step", "lamp_Draw"},
+    };
+    StartupObject alt_objs[] = {{"alt", "alt_Create", "alt_Step", "alt_Draw"}};
+    StartupRoom rooms[] = {{"boot", boot_objs, 2}, {"alt", alt_objs, 1}};
     if (strcmp(first, "alt") == 0) {
         StartupRoom tmp = rooms[0];
         rooms[0] = rooms[1];
@@ -180,9 +185,12 @@ static int cmd_startup(DwFile *dw, const char *count, const char *first) {
         fprintf(stderr, "startup failed\n");
         return 1;
     }
-    printf("room '%s': create=%u step=%u draw=%u counter=%lld status=%lld\n",
-           sr.room, sr.create_calls, sr.step_calls, sr.draw_calls,
-           (long long)sr.counter, (long long)sr.draw_status);
+    printf("room '%s': create=%u step=%u draw=%u\n",
+           sr.room, sr.create_calls, sr.step_calls, sr.draw_calls);
+    for (uint32_t i = 0; i < sr.object_count; i++)
+        printf("  object %s: counter=%lld status=%lld\n", sr.objects[i].name,
+               (long long)sr.objects[i].counter,
+               (long long)sr.objects[i].draw_status);
     return 0;
 }
 
