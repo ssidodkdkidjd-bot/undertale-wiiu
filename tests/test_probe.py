@@ -328,6 +328,10 @@ class InstructionBoundaryTests(unittest.TestCase):
              'v16 reference tables are not supported for execution'),
             (self.run_code(0xD9000000, 0, 0x9D000000, version=16),
              'instruction outside the reference-free v16 subset'),
+            (self.run_code(0x45000000, 0, 0x9D000000, version=16),
+             'instruction outside the reference-free v16 subset'),
+            (self.run_code(0xC0050000, 0, 0x9D000000, version=16),
+             'instruction outside the reference-free v16 subset'),
         ]:
             self.assertEqual(result.returncode, 1)
             self.assertIn(message, result.stderr)
