@@ -1,9 +1,11 @@
 /* Binary scene runner: binds object Create/Step/Draw events from the
    data.win OBJT chunk (verified layout, docs/format.md) and dispatches
-   them to explicitly placed instances. Instance placements are harness
-   input, not ROOM records: the ROOM instance field layout is unverified.
-   One placement per object index; per-object instance variables live in
-   the VM's self-core storage. */
+   them to instances placed explicitly or read from the ROOM chunk's
+   pointer table (verified). Per frame, the Step and Draw event lists
+   run in the documented subtype order (Step 1 begin, 0 normal, 2 end;
+   Draw 72 begin, 0 normal, 73 end), not list order. One placement per
+   object index; per-object instance variables live in the VM's
+   self-core storage. */
 #ifndef GML_SCENE_H
 #define GML_SCENE_H
 
@@ -37,6 +39,7 @@ typedef struct {
     uint32_t instance_id;   /* 0 for explicit placements */
     int32_t x, y;           /* 0 for explicit placements */
     int32_t create_code, step_code, draw_code; /* CODE indexes, -1 absent */
+    int32_t step_begin_code, step_end_code, draw_begin_code, draw_end_code;
     int32_t creation_code;  /* CODE index, -1 absent */
     uint32_t create_calls, step_calls, draw_calls, cc_calls;
     int64_t draw_status;
