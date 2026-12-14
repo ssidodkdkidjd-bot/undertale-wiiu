@@ -197,4 +197,5 @@ reads GEN8 room order or ROOM chunks, because the v16 GEN8 room-order field
 three reference-free v16 code entries: create returns the initial frame
 counter, step returns the per-frame counter delta, draw returns a frame
 status value. tests/gen_fixture.py --startup builds the matching synthetic
-fixture with an unlisted 'alt' room that must never run.
+fixture. The host smoke test places 'alt' first in the plan to verify
+that explicit order, rather than CODE table order, picks the startup room.
