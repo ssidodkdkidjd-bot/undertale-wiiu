@@ -164,7 +164,7 @@ Opcodes (bytecode 15):
     0xFF break  [sig_lo,sig_hi,type,op]            guard/debug trap
 
 Push constant operand sizes: Int32/Boolean/String = 1 extra block (u32; String is
-an absolute STRG pointer), Double/Int64 = 2 extra blocks, Int16 inline in block1.
+a zero-based STRG index, not a metadata string pointer), Double/Int64 = 2 extra blocks, Int16 inline in block1.
 For push with type Variable (any 0xC0-0xC3), block1 bytes 0-1 are the i16
 InstanceType and block2 is the reference block.
 
