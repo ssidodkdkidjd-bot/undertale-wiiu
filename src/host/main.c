@@ -197,7 +197,8 @@ static int cmd_startup(DwFile *dw, const char *count, const char *first) {
     return 0;
 }
 
-static int cmd_scene(DwFile *dw, const char *count, int room_mode) {
+static int cmd_scene(DwFile *dw, const char *count, int room_mode,
+                     const char *room_arg) {
     char *end;
     errno = 0;
     long frames = strtol(count, &end, 10);
@@ -206,14 +207,24 @@ static int cmd_scene(DwFile *dw, const char *count, int room_mode) {
         return 2;
     }
     /* Explicit placements: harness input, not ROOM records. With "room",
-       placements come from the binary via the documented GEN8 room order
-       and the GameObjects pointer table. */
+       placements come from the binary: the documented GEN8 room order,
+       or an explicit room index after "room". */
     ScenePlacement placements[] = {{0}, {1}, {2}};
     ScenePlan plan = {placements, 3, (uint32_t)frames, 0};
     if (room_mode) {
         plan.placements = NULL;
         plan.placement_count = 0;
         plan.room_index = SCENE_ROOM_ORDER;
+        if (room_arg) {
+            char *rend;
+            errno = 0;
+            long ri = strtol(room_arg, &rend, 10);
+            if (errno || rend == room_arg || *rend || ri < 0) {
+                fprintf(stderr, "scene room index must be nonnegative\n");
+                return 2;
+            }
+            plan.room_index = (int32_t)ri;
+        }
     }
     SceneResult sr;
     if (scene_run(dw, &plan, &sr)) {
@@ -221,8 +232,9 @@ static int cmd_scene(DwFile *dw, const char *count, int room_mode) {
         return 1;
     }
     if (sr.room_index != (uint32_t)-1)
-        printf("scene: room %u (GEN8 order), %u placements\n",
-               sr.room_index, sr.count);
+        printf("scene: room %u (%s), %u placements\n",
+               sr.room_index, room_arg ? "explicit" : "GEN8 order",
+               sr.count);
     else
         printf("scene: %u objects\n", sr.count);
     for (uint32_t i = 0; i < sr.count; i++) {
@@ -257,12 +269,13 @@ int main(int argc, char **argv) {
         return cmd_info(&dw);
     if (strcmp(argv[1], "dis") == 0)
         return cmd_dis(&dw, argc > 3 ? atol(argv[3]) : -1);
-    if (strcmp(argv[1], "scene") == 0 && (argc == 4 || argc == 5)) {
-        if (argc == 5 && strcmp(argv[4], "room") != 0) {
-            fprintf(stderr, "usage: %s scene <file.win> <frames> [room]\n", argv[0]);
+    if (strcmp(argv[1], "scene") == 0 && argc >= 4 && argc <= 6) {
+        if (argc >= 5 && strcmp(argv[4], "room") != 0) {
+            fprintf(stderr, "usage: %s scene <file.win> <frames> [room [index]]\n", argv[0]);
             return 2;
         }
-        int status = cmd_scene(&dw, argv[3], argc == 5);
+        int status = cmd_scene(&dw, argv[3], argc >= 5,
+                               argc == 6 ? argv[5] : NULL);
         free(buf);
         return status;
     }
