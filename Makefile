@@ -9,6 +9,7 @@ gmlrun: $(SRC) src/common/*.h
 test: gmlrun
 	python3 tests/gen_fixture.py tests/fixture.win
 	sh tests/run_tests.sh
+	python3 tests/test_probe.py
 
 clean:
 	rm -f gmlrun tests/fixture.win
