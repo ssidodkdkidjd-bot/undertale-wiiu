@@ -50,6 +50,28 @@ check "v16 comparison branch returns 1" \
     "= 1" \
     "$(./gmlrun call tests/fixture_v16.win v16_cmp)"
 
+python3 tests/gen_fixture.py tests/fixture_v16linked.win --v16linked
+
+check "v16 linked: main runs script calls and globals" \
+    "= 2" \
+    "$(./gmlrun call tests/fixture_v16linked.win v16_main)"
+
+check "v16 linked: instance variable round trip" \
+    "= 42" \
+    "$(./gmlrun call tests/fixture_v16linked.win v16_selfvar)"
+
+check "v16 linked: nested script call returns 8" \
+    "= 8" \
+    "$(./gmlrun call tests/fixture_v16linked.win gml_Script_f1)"
+
+check "v16 linked: unsupported reference type is explicit" \
+    "call failed: unsupported variable reference type" \
+    "$(./gmlrun call tests/fixture_v16linked.win v16_badtype 2>&1 | sed 's/ (pc=.*//')"
+
+check "v16 linked: locals are explicitly unsupported" \
+    "call failed: v16 locals via CodeLocals are not supported" \
+    "$(./gmlrun call tests/fixture_v16linked.win v16_local 2>&1 | sed 's/ (pc=.*//')"
+
 python3 tests/gen_fixture.py tests/fixture_startup.win --startup
 
 check "startup: two objects created, step+draw per object per frame" \
