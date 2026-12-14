@@ -7,6 +7,7 @@
          startup loop; the room order below is explicit harness input */
 #include "../common/gmlvm.h"
 #include "../common/startup.h"
+#include "../common/scene.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
@@ -196,9 +197,36 @@ static int cmd_startup(DwFile *dw, const char *count, const char *first) {
     return 0;
 }
 
+static int cmd_scene(DwFile *dw, const char *count) {
+    char *end;
+    errno = 0;
+    long frames = strtol(count, &end, 10);
+    if (errno || end == count || *end || frames < 0 || frames > SCENE_MAX_FRAMES) {
+        fprintf(stderr, "scene requires a frame count from 0 to %d\n", SCENE_MAX_FRAMES);
+        return 2;
+    }
+    /* Explicit placements: harness input, not ROOM records. */
+    ScenePlacement placements[] = {{0}, {1}, {2}};
+    ScenePlan plan = {placements, 3, (uint32_t)frames};
+    SceneResult sr;
+    if (scene_run(dw, &plan, &sr)) {
+        fprintf(stderr, "scene failed\n");
+        return 1;
+    }
+    printf("scene: %u objects\n", sr.count);
+    for (uint32_t i = 0; i < sr.count; i++) {
+        const SceneObjectResult *o = &sr.objects[i];
+        printf("  object %u: create=%u step=%u draw=%u codes=%d/%d/%d status=%lld\n",
+               o->object_index, o->create_calls, o->step_calls, o->draw_calls,
+               o->create_code, o->step_code, o->draw_code,
+               (long long)o->draw_status);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: %s info|dis|call|startup <file.win> [...]\n", argv[0]);
+        fprintf(stderr, "usage: %s info|dis|call|startup|scene <file.win> [...]\n", argv[0]);
         return 2;
     }
     size_t size;
@@ -212,6 +240,11 @@ int main(int argc, char **argv) {
         return cmd_info(&dw);
     if (strcmp(argv[1], "dis") == 0)
         return cmd_dis(&dw, argc > 3 ? atol(argv[3]) : -1);
+    if (strcmp(argv[1], "scene") == 0 && argc == 4) {
+        int status = cmd_scene(&dw, argv[3]);
+        free(buf);
+        return status;
+    }
     if (strcmp(argv[1], "startup") == 0 && (argc == 4 || argc == 5)) {
         int status = cmd_startup(&dw, argv[3], argc == 5 ? argv[4] : "boot");
         free(buf);
