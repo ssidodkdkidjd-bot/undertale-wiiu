@@ -84,6 +84,12 @@ check "v16 linked: unlinked local reference is explicit" \
     "call failed: unlinked variable load" \
     "$(./gmlrun call tests/fixture_v16linked.win v16_local 2>&1 | sed 's/ (pc=.*//')"
 
+python3 tests/gen_fixture.py tests/fixture_scene.win --scene
+
+check "scene: OBJT-bound create/step/draw dispatch over 41 frames" \
+    "$(printf "scene: 3 objects\n  object 0: create=1 step=41 draw=41 codes=0/1/2 status=42\n  object 1: create=1 step=41 draw=41 codes=3/4/5 status=206\n  object 2: create=0 step=0 draw=0 codes=-1/-1/-1 status=0")" \
+    "$(./gmlrun scene tests/fixture_scene.win 41)"
+
 python3 tests/gen_fixture.py tests/fixture_startup.win --startup
 
 check "startup: two objects created, step+draw per object per frame" \
