@@ -128,7 +128,58 @@ static int dw_parse_vari_func(DwFile *dw) {
             if (p != end) return -5;
         }
     }
+    const DwChunk *oj = dw_chunk(dw, "OBJT");
+    if (oj && oj->size) {
+        if (oj->size < 4 || bk_u32(&dw->file, oj->offset) > (oj->size - 4u) / 4u)
+            return -6;
+        dw->objt_list_off = oj->offset + 4u;
+        dw->objt_count = bk_u32(&dw->file, oj->offset);
+    }
     return 0;
+}
+
+int dw_objt_def(const DwFile *dw, uint32_t index, DwObjDef *out) {
+    if (index >= dw->objt_count)
+        return -1;
+    const Buf *b = &dw->file;
+    const DwChunk *oj = dw_chunk(dw, "OBJT");
+    uint32_t rec = bk_u32(b, dw->objt_list_off + index * 4u);
+    /* 44-byte prefix + 36-byte physics + events section at offset 80 */
+    if (!bk_in(b, rec, 80 + 56) || rec < dw->objt_list_off + dw->objt_count * 4u)
+        return -2;
+    out->name = bk_u32(b, rec);
+    out->sprite_index = bk_i32(b, rec + 4);
+    out->visible = bk_u32(b, rec + 8);
+    out->solid = bk_u32(b, rec + 12);
+    out->depth = bk_i32(b, rec + 16);
+    out->persistent = bk_u32(b, rec + 20);
+    out->parent_id = bk_i32(b, rec + 24);
+    out->texture_mask_id = bk_i32(b, rec + 28);
+    out->events_off = rec + 80;
+    (void)oj;
+    return 0;
+}
+
+int dw_objt_event_code(const DwFile *dw, const DwObjDef *obj,
+                       uint32_t event_type) {
+    const Buf *b = &dw->file;
+    if (event_type >= 13 || !bk_in(b, obj->events_off, 4 + 4 * event_type + 4))
+        return -1;
+    if (bk_u32(b, obj->events_off) != 13u)
+        return -1; /* unexpected events layout */
+    uint32_t list = bk_u32(b, obj->events_off + 4 + 4 * event_type);
+    if (!bk_in(b, list, 8) || !bk_u32(b, list))
+        return -1;
+    uint32_t event = bk_u32(b, list + 4);
+    if (!bk_in(b, event, 12) || !bk_u32(b, event + 4))
+        return -1;
+    uint32_t action = bk_u32(b, event + 8);
+    if (!bk_in(b, action, 56))
+        return -1;
+    int32_t code_id = bk_i32(b, action + 32);
+    if (code_id < 0 || code_id >= (int32_t)dw->code_count)
+        return -1;
+    return code_id;
 }
 
 int dw_codelocals_def(const DwFile *dw, uint32_t index, DwCodeLocals *out) {

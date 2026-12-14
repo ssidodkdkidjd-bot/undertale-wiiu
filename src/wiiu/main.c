@@ -12,12 +12,14 @@
 
 #include "../common/gmlvm.h"
 #include "../common/startup.h"
+#include "../common/scene.h"
 
 /* generated at build time from tests/fixture.win */
 #include "fixture_bin.h"
 #include "fixture_v16_bin.h"
 #include "fixture_startup_bin.h"
 #include "fixture_v16linked_bin.h"
+#include "fixture_scene_bin.h"
 
 static int g_pass = 0, g_fail = 0;
 
@@ -29,6 +31,7 @@ typedef struct {
     int v16_pass;
     int v16_extra_pass;
     int v16l_pass;
+    int scene_pass;
 } StartupScene;
 
 static void check(const char *desc, int ok) {
@@ -165,6 +168,34 @@ static void run_v16linked_selftest(StartupScene *scene) {
     if (vm) vm_destroy(vm);
 }
 
+/* Binary scene: events bound from the OBJT chunk; placements explicit. */
+static void run_scene_selftest(StartupScene *scene) {
+    DwFile dw;
+    int loaded = dw_open(&dw, fixture_scene_win, fixture_scene_win_size) == 0 &&
+        dw.code_version == 16 && dw.objt_count == 3;
+    check("scene fixture opens with OBJT", loaded);
+    if (!loaded) { scene->scene_pass = 0; return; }
+    ScenePlacement placements[] = {{0}, {1}, {2}};
+    ScenePlan plan = {placements, 3, 41};
+    SceneResult sr;
+    int ok = scene_run(&dw, &plan, &sr) == 0;
+    check("scene plan runs", ok);
+    check("events bound from OBJT",
+          ok && sr.objects[0].create_code == 0 && sr.objects[0].step_code == 1
+          && sr.objects[0].draw_code == 2 && sr.objects[1].create_code == 3);
+    check("create ran once per bound object",
+          ok && sr.objects[0].create_calls == 1 && sr.objects[1].create_calls == 1);
+    check("step and draw ran per frame per object",
+          ok && sr.objects[0].step_calls == 41 && sr.objects[1].draw_calls == 41);
+    check("OBJT-bound draw statuses are 42 and 206",
+          ok && sr.objects[0].draw_status == 42 && sr.objects[1].draw_status == 206);
+    check("object without events dispatches nothing",
+          ok && sr.objects[2].create_code == -1 && sr.objects[2].step_calls == 0
+          && sr.objects[2].draw_calls == 0);
+    scene->scene_pass = ok && sr.objects[0].draw_status == 42
+        && sr.objects[1].draw_status == 206;
+}
+
 static void show_startup(const StartupScene *scene) {
     void *buffers[2] = { NULL, NULL };
     uint32_t sizes[2];
@@ -198,7 +229,9 @@ static void show_startup(const StartupScene *scene) {
                                 ? scene->startup : "Startup loop did not complete");
             OSScreenPutFontEx(screen, 2, 16, scene->v16l_pass
                                 ? "v16 linked refs: PASS" : "v16 linked refs: FAIL");
-            OSScreenPutFontEx(screen, 2, 18, "No game files loaded");
+            OSScreenPutFontEx(screen, 2, 18, scene->scene_pass
+                                ? "Scene (OBJT-bound): PASS" : "Scene (OBJT-bound): FAIL");
+            OSScreenPutFontEx(screen, 2, 20, "No game files loaded");
             DCFlushRange(buffers[i], sizes[i]);
             OSScreenFlipBuffersEx(screen);
         }
@@ -223,9 +256,10 @@ int main(void) {
     run_v16_selftest(&scene);
     run_startup_selftest(&scene);
     run_v16linked_selftest(&scene);
+    run_scene_selftest(&scene);
     WHBLogPrintf("Result: %d passed, %d failed", g_pass, g_fail);
     show_startup(&scene);
     WHBProcShutdown();
     WHBLogCafeDeinit();
-    return g_fail != 0 || g_pass != 27;
+    return g_fail != 0 || g_pass != 34;
 }

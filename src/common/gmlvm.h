@@ -40,6 +40,10 @@ int vm_register_builtin(Vm *vm, const char *name, int min_args,
 int vm_call_script(Vm *vm, const char *name, const VmVal *args, int argc,
                    VmVal *ret);
 
+/* Call a code entry by its CODE index (e.g. an OBJT event binding). */
+int vm_call_code(Vm *vm, int32_t code_index, const VmVal *args, int argc,
+                 VmVal *ret);
+
 /* Introspection for tests/tools. */
 const char *vm_string(const Vm *vm, VmVal v); /* borrows; NULL if not string */
 double vm_to_real(const Vm *vm, VmVal v);
