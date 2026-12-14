@@ -53,9 +53,9 @@ class Asm:
         self.emit(0, 0, F64, 0xC0)
         self.buf += struct.pack('<d', v)
 
-    def pushcst_str(self, ptr):
+    def pushcst_str(self, index):
         self.emit(0, 0, STR, 0xC0)
-        self.buf += struct.pack('<I', ptr)
+        self.buf += struct.pack('<I', index)
 
     def pushvar(self, op, inst, name):
         self.emit(inst & 0xFF, (inst >> 8) & 0xFF, VAR, op)
@@ -121,7 +121,7 @@ def build():
     main.cmp(3)  # EQ
     main.branch(0xB8, 0)  # bf -> placeholder, patched below
     bf_site = len(main.buf) - 4
-    main.pushcst_str(0)  # placeholder, patched with string ptr later
+    main.pushcst_str(0)  # placeholder, patched with a STRG index later
     str_hello_site = len(main.buf) - 4
     main.pushcst_str(0)
     str_world_site = len(main.buf) - 4
@@ -248,9 +248,9 @@ def build():
 
     # patch string constants in main
     rel = str_hello_site
-    code_body[bc_main + rel:bc_main + rel + 4] = struct.pack('<I', sidx['hello'])
+    code_body[bc_main + rel:bc_main + rel + 4] = struct.pack('<I', strings.index('hello'))
     rel = str_world_site
-    code_body[bc_main + rel:bc_main + rel + 4] = struct.pack('<I', sidx[' world'])
+    code_body[bc_main + rel:bc_main + rel + 4] = struct.pack('<I', strings.index(' world'))
 
     # patch reference chains (offsets are deltas, so relative sites work)
     for asm, bc in ((add, bc_add), (main, bc_main)):

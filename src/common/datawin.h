@@ -65,6 +65,8 @@ const DwChunk *dw_chunk(const DwFile *dw, const char name[4]);
 /* String table. A string pointer is the absolute offset of the first char;
    the u32 length sits 4 bytes before it. Returns NULL when out of range. */
 const char *dw_str(const DwFile *dw, uint32_t str_ptr);
+/* Resolve a STRG index to a character offset; 0 means invalid. */
+uint32_t dw_str_index(const DwFile *dw, uint32_t index);
 uint32_t dw_str_len(const DwFile *dw, uint32_t str_ptr);
 
 /* CODE entries (v14/v15). count comes from dw.code_count. */
