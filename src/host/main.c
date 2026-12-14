@@ -3,12 +3,13 @@
      gmlrun info <file.win>            - FORM/GEN8/STRG/CODE summary
      gmlrun dis <file.win> [index]     - disassemble code entries (subset)
      gmlrun call <file.win> <name> [args...] - run a script (numeric args)
-     gmlrun startup <file.win> <frames> - run the synthetic Create/Step/Draw
+     gmlrun startup <file.win> <frames> [boot|alt] - run the synthetic Create/Step/Draw
          startup loop; the room order below is explicit harness input */
 #include "../common/gmlvm.h"
 #include "../common/startup.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 
 static uint8_t *slurp(const char *path, size_t *size) {
     FILE *f = fopen(path, "rb");
@@ -154,10 +155,26 @@ static int cmd_dis(DwFile *dw, long only) {
     return 0;
 }
 
-static int cmd_startup(DwFile *dw, long frames) {
+static int cmd_startup(DwFile *dw, const char *count, const char *first) {
+    char *end;
+    errno = 0;
+    long frames = strtol(count, &end, 10);
+    if (errno || end == count || *end || frames < 0 || frames > STARTUP_MAX_FRAMES) {
+        fprintf(stderr, "startup requires a frame count from 0 to %d\n", STARTUP_MAX_FRAMES);
+        return 2;
+    }
     /* Explicit startup order: harness input, not GEN8 room order. */
-    StartupRoom rooms[] = {{"boot", "boot_Create", "boot_Step", "boot_Draw"}};
-    StartupPlan plan = {rooms, 1, (uint32_t)frames};
+    StartupRoom rooms[] = {{"boot", "boot_Create", "boot_Step", "boot_Draw"},
+                           {"alt", "alt_Create", "alt_Step", "alt_Draw"}};
+    if (strcmp(first, "alt") == 0) {
+        StartupRoom tmp = rooms[0];
+        rooms[0] = rooms[1];
+        rooms[1] = tmp;
+    } else if (strcmp(first, "boot") != 0) {
+        fprintf(stderr, "startup room must be boot or alt\n");
+        return 2;
+    }
+    StartupPlan plan = {rooms, 2, (uint32_t)frames};
     StartupResult sr;
     if (startup_run(dw, &plan, &sr)) {
         fprintf(stderr, "startup failed\n");
@@ -171,7 +188,7 @@ static int cmd_startup(DwFile *dw, long frames) {
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: %s info|dis|call <file.win> [...]\n", argv[0]);
+        fprintf(stderr, "usage: %s info|dis|call|startup <file.win> [...]\n", argv[0]);
         return 2;
     }
     size_t size;
@@ -185,8 +202,11 @@ int main(int argc, char **argv) {
         return cmd_info(&dw);
     if (strcmp(argv[1], "dis") == 0)
         return cmd_dis(&dw, argc > 3 ? atol(argv[3]) : -1);
-    if (strcmp(argv[1], "startup") == 0 && argc > 3)
-        return cmd_startup(&dw, atol(argv[3]));
+    if (strcmp(argv[1], "startup") == 0 && (argc == 4 || argc == 5)) {
+        int status = cmd_startup(&dw, argv[3], argc == 5 ? argv[4] : "boot");
+        free(buf);
+        return status;
+    }
     if (strcmp(argv[1], "call") == 0 && argc > 3) {
         Vm *vm = vm_create(&dw);
         if (vm_link(vm)) {
