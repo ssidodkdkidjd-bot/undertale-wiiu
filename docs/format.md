@@ -293,3 +293,9 @@ CODE index is valid. tools/check_room_layout.py verifies this model.
 ROOM instance lists anchor at the room record's offset-48 pointer in most
 rooms, but the roughly 44-byte instance records do not match the older
 36-byte public layout and their fields are unverified.
+
+The binary scene runner (src/common/scene.c) binds Create/Step/Draw events
+to CODE entries through this OBJT model and dispatches them to explicitly
+placed instances (placements are harness input, not ROOM records). One
+placement per object index; instance variables use the VM's self-core
+storage. Event code returns a status value by synthetic contract.
