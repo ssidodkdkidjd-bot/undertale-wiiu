@@ -60,10 +60,11 @@ static int dw_parse_strg(DwFile *dw) {
     if (!c || c->size < 4)
         return -1;
     const Buf *b = &dw->file;
-    dw->strg_count = bk_u32(b, c->offset);
-    dw->strg_offsets_off = c->offset + 4;
-    if (!bk_in(b, dw->strg_offsets_off, dw->strg_count * 4u))
+    uint32_t count = bk_u32(b, c->offset);
+    if (count > (c->size - 4u) / 4u)
         return -2;
+    dw->strg_offsets_off = c->offset + 4;
+    dw->strg_count = count;
     return 0;
 }
 
@@ -128,6 +129,25 @@ const char *dw_str(const DwFile *dw, uint32_t str_ptr) {
     if (str_ptr == 0 || !bk_in(&dw->file, str_ptr, 1))
         return 0;
     return (const char *)dw->file.data + str_ptr;
+}
+
+/* Instruction operands contain an index. Metadata fields still use absolute
+   character addresses and must not be decoded as indexes. */
+uint32_t dw_str_index(const DwFile *dw, uint32_t index) {
+    if (index >= dw->strg_count)
+        return 0;
+    const DwChunk *c = dw_chunk(dw, "STRG");
+    const Buf *b = &dw->file;
+    const uint32_t end = c->offset + c->size;
+    const uint32_t records = dw->strg_offsets_off + 4u * dw->strg_count;
+    const uint32_t record = bk_u32(b, dw->strg_offsets_off + 4u * index);
+    if (record < records || record > end || end - record < 5u)
+        return 0;
+    const uint32_t length = bk_u32(b, record);
+    const uint32_t chars = record + 4u;
+    if (length >= end - chars || b->data[chars + length] != 0)
+        return 0;
+    return chars;
 }
 
 uint32_t dw_str_len(const DwFile *dw, uint32_t str_ptr) {
