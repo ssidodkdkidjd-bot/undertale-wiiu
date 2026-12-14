@@ -186,14 +186,13 @@ def check(buf, chunks):
     if version == 16:
         # Verified v16 encoding: instruction-start anchor, next offset as
         # signed i24 in bytes at block2+0, count-controlled termination.
-        # Local variables (InstanceType -7) do not chain through
-        # FirstAddress and are skipped, as documented.
-        skipped = 0
+        # Local variables (InstanceType -7) chain like other variables;
+        # the CodeLocals list in FUNC is documented debugger metadata.
+        locals_ = 0
         so = st = clean = total = 0
         for kind, itype, occurrences, first in chains:
             if kind == 'VARI' and itype == -7:
-                skipped += 1
-                continue
+                locals_ += 1
             total += 1
             o, t, c = walk_chain16(buf, code_off, code_size,
                                    kind, occurrences, first)
@@ -201,7 +200,7 @@ def check(buf, chunks):
             st += t
             clean += c
         report.update({
-            'vari_local_records_skipped': skipped,
+            'vari_local_records': locals_,
             'reference_chains': total,
             'model': 'instruction-start anchor, byte offsets at block2+0, count-controlled',
             'sites_consistent': so,
