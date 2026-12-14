@@ -21,6 +21,6 @@ Wii U (devkitPro `wiiu-dev`, CMake, Python 3):
 cmake --build build-wiiu
 ```
 
-The build produces `build-wiiu/gmlrunner.wuhb` and `build-wiiu/gmlrunner.rpx`. On Aroma, place the WUHB in `SD:/wiiu/apps/gmlrunner/` and open **GML Runner Self-Test** from the Wii U Menu. It should show the result of eight checks (8 passed, 0 failed). No game files are needed.
+The build produces `build-wiiu/gmlrunner.wuhb` and `build-wiiu/gmlrunner.rpx`. On Aroma, place the WUHB in `SD:/wiiu/apps/gmlrunner/` and open **GML Runner Self-Test** from the Wii U Menu. It should show the result of nine checks (9 passed, 0 failed), including a synthetic v16 arithmetic and branch check. No game files are needed.
 
 See [format notes](docs/format.md) for research sources and open questions. This is an unofficial project and is not affiliated with the game or console makers.
