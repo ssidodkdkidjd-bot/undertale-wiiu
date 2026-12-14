@@ -14,6 +14,7 @@
 
 /* generated at build time from tests/fixture.win */
 #include "fixture_bin.h"
+#include "fixture_v16_bin.h"
 
 static int g_pass = 0, g_fail = 0;
 
@@ -21,6 +22,7 @@ static int g_pass = 0, g_fail = 0;
    not a GameMaker ROOM record and never reads assets from disk. */
 typedef struct {
     char caption[40];
+    int v16_pass;
 } StartupScene;
 
 static void check(const char *desc, int ok) {
@@ -63,6 +65,22 @@ static void run_selftest(StartupScene *scene) {
     vm_destroy(vm);
 }
 
+static void run_v16_selftest(StartupScene *scene) {
+    DwFile dw;
+    if (dw_open(&dw, fixture_v16_win, fixture_v16_win_size) == 0 &&
+        dw.code_version == 16) {
+        Vm *vm = vm_create(&dw);
+        if (vm) {
+            VmVal result = vm_int(0);
+            scene->v16_pass = vm_link(vm) == 0 &&
+                vm_call_script(vm, "v16_startup", NULL, 0, &result) == 0 &&
+                vm_to_real(vm, result) == 42;
+            vm_destroy(vm);
+        }
+    }
+    check("v16 synthetic branch and addition return 42", scene->v16_pass);
+}
+
 static void show_startup(const StartupScene *scene) {
     void *buffers[2] = { NULL, NULL };
     uint32_t sizes[2];
@@ -88,7 +106,9 @@ static void show_startup(const StartupScene *scene) {
             OSScreenPutFontEx(screen, 2, 6, summary);
             OSScreenPutFontEx(screen, 2, 8, scene->caption[0]
                                 ? scene->caption : "Synthetic script did not complete");
-            OSScreenPutFontEx(screen, 2, 10, "No game files loaded");
+            OSScreenPutFontEx(screen, 2, 10, scene->v16_pass
+                                ? "v16 branch + add: PASS (42)" : "v16 branch + add: FAIL");
+            OSScreenPutFontEx(screen, 2, 12, "No game files loaded");
             DCFlushRange(buffers[i], sizes[i]);
             OSScreenFlipBuffersEx(screen);
         }
@@ -110,9 +130,10 @@ int main(void) {
     WHBLogPrint("gmlrunner skeleton: boot ok");
     StartupScene scene = {0};
     run_selftest(&scene);
+    run_v16_selftest(&scene);
     WHBLogPrintf("Result: %d passed, %d failed", g_pass, g_fail);
     show_startup(&scene);
     WHBProcShutdown();
     WHBLogCafeDeinit();
-    return g_fail != 0 || g_pass != 8;
+    return g_fail != 0 || g_pass != 9;
 }

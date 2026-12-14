@@ -282,8 +282,35 @@ def build():
     return bytes(out)
 
 
+def build_v16():
+    """Assemble a separate v16 startup test with no reference tables."""
+    def chunk(tag, data):
+        return struct.pack('<4sI', tag, len(data)) + data
+
+    code = Asm()
+    code.pushi16(1)
+    code.branch(0xB7, 2)
+    code.exit()
+    code.pushi16(20)
+    code.pushi16(22)
+    code.add()
+    code.ret()
+
+    gen8 = bytearray(104)
+    gen8[1] = 16
+    entry = 8 + 8 + len(gen8) + 8 + 8
+    strg_body = entry + 20 + len(code.buf) + 8
+    record = strg_body + 8
+    label = b'v16_startup'
+    strings = struct.pack('<3I', 1, record, len(label)) + label + b'\0'
+    record_bytes = struct.pack('<IIHHiI', record + 4, len(code.buf), 0, 0, 8, 0)
+    return chunk(b'FORM', chunk(b'GEN8', gen8)
+                 + chunk(b'CODE', struct.pack('<2I', 1, entry) + record_bytes + code.buf)
+                 + chunk(b'STRG', strings))
+
+
 if __name__ == '__main__':
-    data = build()
+    data = build_v16() if sys.argv[2:] == ["--v16"] else build()
     path = sys.argv[1] if len(sys.argv) > 1 else 'tests/fixture.win'
     with open(path, 'wb') as f:
         f.write(data)
