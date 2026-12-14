@@ -116,7 +116,13 @@ static int cmd_dis(DwFile *dw, long only) {
                 if (dtype == 2 || dtype == 4) { printf(" %d", bk_i32(&dw->file, pc + 4)); adv = 8; }
                 else if (dtype == 0) { printf(" %g", bk_f64(&dw->file, pc + 4)); adv = 12; }
                 else if (dtype == 3) { printf(" %lld", (long long)bk_u64(&dw->file, pc + 4)); adv = 12; }
-                else if (dtype == 6) { printf(" \"%s\"", dw_str(dw, bk_u32(&dw->file, pc + 4))); adv = 8; }
+                else if (dtype == 6) {
+                    uint32_t ptr = end - pc >= 8u ? dw_str_index(dw, bk_u32(&dw->file, pc + 4)) : 0;
+                    const char *literal = dw_str(dw, ptr);
+                    if (literal) printf(" \"%s\"", literal);
+                    else printf(" <invalid string index>");
+                    adv = 8;
+                }
                 else if (dtype == 5) { printf(" <var>"); adv = 8; }
                 else if (dtype == 15) { printf(" %d", (int16_t)(block & 0xFFFF)); }
             } else if (op == 0x45) {
