@@ -43,7 +43,7 @@ UTF-8 bytes, NUL. String references elsewhere in the file are absolute u32 offse
 that point **at the first character**, not at the length word; the length sits 4
 bytes before the pointer.
 
-## GEN8 (bytecode 14/15)
+## GEN8 (bytecode 14 through 16)
 
 Fields, in order (offsets relative to chunk content start):
 
@@ -79,7 +79,7 @@ Pointer list of code entries.
 
 Bytecode 14 entry: u32 name(string), u32 length, then bytecode inline.
 
-Bytecode 15 entry (20 bytes):
+Bytecode 15 and 16 entry (20 bytes):
 
     0   u32 -> name (string)
     4   u32 length                  # bytecode size in bytes
@@ -88,18 +88,18 @@ Bytecode 15 entry (20 bytes):
     12  i32 bytecode_rel_offset     # absolute address of THIS field + value = bytecode start
     16  u32 offset field           # not a file pointer to the bytecode
 
-The bytecode may precede the record. The signed displacement is relative to the address of the displacement field itself, and instructions must lie in CODE. The reader handles v14/v15 record layouts only; the VM is a provisional v15 subset.
+The bytecode may precede the record. The signed displacement is relative to the address of the displacement field itself, and instructions must lie in CODE. The reader handles v14 through v16 CODE record layouts. The VM still executes only a provisional v15 subset. The [public v15 vs v16 notes](https://github.com/UnderminersTeam/UndertaleModTool/wiki/Bytecode-version-differences) call out LANG and ROOM instance PreCreate as observed file-format differences, not a complete audit of VM behavior.
 
 ## VARI / FUNC (prototype fixture layout)
 
 The VM resolves variables and functions at load time through occurrence chains.
 
-VARI (bytecode 15): three u32 header counts, then 20-byte records through
+VARI (bytecode 15 and 16): three u32 header counts, then 20-byte records through
 chunk end. The header counts describe variable IDs, not the number of records.
 Each record is a name pointer, an instance type, a variable ID, an occurrence
 count, and a first-instruction address.
 
-FUNC (bytecode 15): u32 function count, then 12-byte records consisting of a
+FUNC (bytecode 15 and 16): u32 function count, then 12-byte records consisting of a
 name pointer, an occurrence count, and a first-instruction address. A separate
 counted CodeLocals table follows. The reader stops at the counted function list
 and does not parse the locals table yet.
