@@ -101,6 +101,48 @@ class LayoutCheckTests(unittest.TestCase):
         self.assertNotIn('gml_Script', proc.stdout)
         self.assertNotIn('hello', proc.stdout)
 
+    def test_v16_linked_fixture_is_consistent(self):
+        # The generated fixture also covers a backward (negative) chain link
+        # and a stale out-of-bounds final next that must be ignored.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'v16l.win'
+            subprocess.run([sys.executable, str(GEN), str(path), '--v16linked'],
+                           check=True, timeout=10)
+            raw = path.read_bytes()
+            proc = run_check(path)
+            self.assertEqual(path.read_bytes(), raw)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertTrue(report['consistent'], report)
+        self.assertEqual(report['chains_clean'], report['chains_total'])
+        self.assertEqual(report['sites_consistent'], report['sites_total'])
+        self.assertGreater(report['sites_total'], 0)
+        self.assertEqual(report['vari_local_records_skipped'], 1)
+        self.assertNotIn('gml_Script', proc.stdout)
+
+    def test_v16_corrupted_chain_is_inconsistent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'v16l.win'
+            subprocess.run([sys.executable, str(GEN), str(path), '--v16linked'],
+                           check=True, timeout=10)
+            raw = bytearray(path.read_bytes())
+            # bump the first FUNC first_address by 4: the site then lands
+            # mid-instruction and must fail the opcode check
+            o = 8
+            while True:
+                tag = raw[o:o + 4]
+                size = struct.unpack_from('<I', raw, o + 4)[0]
+                if tag == b'FUNC':
+                    struct.pack_into('<I', raw, o + 8 + 4 + 8,
+                                     struct.unpack_from('<I', raw, o + 8 + 4 + 8)[0] + 4)
+                    break
+                o += 8 + size
+            path.write_bytes(raw)
+            proc = run_check(path)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertFalse(report['consistent'], report)
+
     def test_v16_fixture_without_reference_tables(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'v16.win'
@@ -111,6 +153,7 @@ class LayoutCheckTests(unittest.TestCase):
         report = json.loads(proc.stdout)
         self.assertEqual(report['bytecode_version'], 16)
         self.assertEqual(report['reference_chains'], 0)
+        self.assertTrue(report['consistent'])
 
     def test_instruction_start_anchor_wins_when_file_uses_it(self):
         raw = one_pop_file('instruction-start')
