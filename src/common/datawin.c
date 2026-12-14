@@ -402,3 +402,87 @@ int dw_func_def(const DwFile *dw, uint32_t index, DwRefDef *out) {
     out->first_address = bk_u32(b, e + 8);
     return 0;
 }
+
+/* SPRT sprites (documented GMS 1.x record): counted pointer table, then
+   per-sprite name/width/height at +0/+4/+8, origin at +48/+52, texture
+   count at +56 and an absolute TPAG pointer list at +60. */
+uint32_t dw_sprite_count(const DwFile *dw) {
+    const DwChunk *c = dw_chunk(dw, "SPRT");
+    if (!c || c->size < 4)
+        return 0;
+    const Buf *b = &dw->file;
+    uint32_t n = bk_u32(b, c->offset);
+    if (n > (c->size - 4u) / 4u)
+        return 0;
+    return n;
+}
+
+int dw_sprite_def(const DwFile *dw, uint32_t index, DwSpriteDef *out) {
+    if (index >= dw_sprite_count(dw))
+        return -1;
+    const DwChunk *c = dw_chunk(dw, "SPRT");
+    const Buf *b = &dw->file;
+    uint32_t rec = bk_u32(b, c->offset + 4 + 4 * index);
+    if (!bk_in(b, rec, 64))
+        return -1;
+    out->name = bk_u32(b, rec);
+    if (!dw_str(dw, out->name))
+        return -1;
+    out->width = bk_i32(b, rec + 4);
+    out->height = bk_i32(b, rec + 8);
+    out->origin_x = bk_i32(b, rec + 48);
+    out->origin_y = bk_i32(b, rec + 52);
+    out->texture_count = bk_i32(b, rec + 56);
+    if (out->texture_count < 0
+        || !bk_in(b, rec + 60, 4u * (uint32_t)out->texture_count))
+        return -1;
+    return 0;
+}
+
+int dw_sprite_tpag(const DwFile *dw, uint32_t sprite, uint32_t subimg,
+                   DwTpagEntry *out) {
+    DwSpriteDef def;
+    if (dw_sprite_def(dw, sprite, &def))
+        return -1;
+    if (subimg >= (uint32_t)def.texture_count)
+        return -1;
+    const DwChunk *c = dw_chunk(dw, "SPRT");
+    const Buf *b = &dw->file;
+    uint32_t rec = bk_u32(b, c->offset + 4 + 4 * sprite);
+    uint32_t tpag = bk_u32(b, rec + 60 + 4 * subimg);
+    if (!bk_in(b, tpag, 22))
+        return -1;
+    out->x = bk_u16(b, tpag);
+    out->y = bk_u16(b, tpag + 2);
+    out->width = bk_u16(b, tpag + 4);
+    out->height = bk_u16(b, tpag + 6);
+    out->render_x = bk_u16(b, tpag + 8);
+    out->render_y = bk_u16(b, tpag + 10);
+    out->bound_x = bk_u16(b, tpag + 12);
+    out->bound_y = bk_u16(b, tpag + 14);
+    out->bound_w = bk_u16(b, tpag + 16);
+    out->bound_h = bk_u16(b, tpag + 18);
+    out->sheet_id = bk_u16(b, tpag + 20);
+    return 0;
+}
+
+int dw_txtr_entry(const DwFile *dw, uint32_t index, DwTxtrEntry *out) {
+    const DwChunk *c = dw_chunk(dw, "TXTR");
+    if (!c || c->size < 4)
+        return -1;
+    const Buf *b = &dw->file;
+    uint32_t n = bk_u32(b, c->offset);
+    if (index >= n || n > (c->size - 4u) / 4u)
+        return -1;
+    uint32_t rec = bk_u32(b, c->offset + 4 + 4 * index);
+    if (!bk_in(b, rec, 8))
+        return -1;
+    out->scaled = bk_u32(b, rec);
+    out->png_off = bk_u32(b, rec + 4);
+    /* the documented payload starts with the PNG signature */
+    static const uint8_t sig[4] = {137, 80, 78, 71};
+    if (!bk_in(b, out->png_off, 8)
+        || memcmp(b->data + out->png_off, sig, 4))
+        return -1;
+    return 0;
+}
