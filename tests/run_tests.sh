@@ -86,6 +86,10 @@ check "v16 linked: unlinked local reference is explicit" \
 
 python3 tests/gen_fixture.py tests/fixture_scene.win --scene
 
+check "scene: startup room and placements from binary ROOM table" \
+    "$(printf "scene: room 1 (GEN8 order), 2 placements\n  instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=42\n  instance 100002: object 1 create=1 step=41 draw=41 cc_calls=1 status=206")" \
+    "$(./gmlrun scene tests/fixture_scene.win 41 room)"
+
 check "scene: OBJT-bound create/step/draw dispatch over 41 frames" \
     "$(printf "scene: 3 objects\n  object 0: create=1 step=41 draw=41 codes=0/1/2 status=42\n  object 1: create=1 step=41 draw=41 codes=3/4/5 status=206\n  object 2: create=0 step=0 draw=0 codes=-1/-1/-1 status=0")" \
     "$(./gmlrun scene tests/fixture_scene.win 41)"
