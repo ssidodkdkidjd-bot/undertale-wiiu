@@ -36,4 +36,14 @@ check "script call: main -> string concat + globals + branch" \
     "= \"hello world\"" \
     "$(./gmlrun call tests/fixture.win gml_Script_main)"
 
+python3 tests/gen_fixture.py tests/fixture_startup.win --startup
+
+check "startup: create once, step+draw per frame, 41 frames" \
+    "room 'boot': create=1 step=41 draw=41 counter=42 status=42" \
+    "$(./gmlrun startup tests/fixture_startup.win 41)"
+
+check "startup: unlisted alt room events never run" \
+    "1" \
+    "$(./gmlrun startup tests/fixture_startup.win 0 | grep -c "create=1 step=0 draw=0 counter=1 status=0")"
+
 exit $fail
