@@ -604,12 +604,14 @@ def build_v16_linked():
 def build_scene():
     """Assemble a v16 fixture with binary OBJT event bindings.
 
-    Three objects in the verified OBJT layout (44-byte prefix, 36-byte
+    Four objects in the verified OBJT layout (44-byte prefix, 36-byte
     physics, events at offset 80): objA and objB bind Create/Step/Draw
-    events to code entries through 13-list event tables; objC binds none.
-    Instance placements are NOT in the fixture: the scene runner takes them
-    explicitly, since the ROOM instance field layout is unverified.
-    """
+    events to code entries through 13-list event tables; objC binds
+    none; objD binds the documented Step subtypes (0 normal, 1 begin,
+    2 end) and Draw subtypes (0 normal, 72 begin, 73 end) with the
+    list order shuffled, so only subtype-aware dispatch reproduces the
+    documented begin/normal/end execution order. Instance placements
+    live in the ROOM chunk (verified pointer-table layout). """
     def chunk(tag, data):
         return struct.pack('<4sI', tag, len(data)) + data
 
@@ -633,6 +635,9 @@ def build_scene():
         def add(self):
             self.buf += bytes((0, 0, 0x22, 0x0C))
 
+        def mul(self):
+            self.buf += bytes((0, 0, 0x22, 0x08))
+
         def ret(self, t=2):
             self.buf += bytes((0, 0, t, 0x9C))
 
@@ -646,8 +651,9 @@ def build_scene():
             self.buf += bytes((2 | 5 << 4, inst & 0xFF, (inst >> 8) & 0xFF, 0x45))
             self.buf += bytes((0, 0, 0, rtype))
 
-    builders = [A16(i) for i in range(7)]
-    ac, ast, adr, bc, bst, bdr, cc = builders
+    builders = [A16(i) for i in range(14)]
+    ac, ast, adr, bc, bst, bdr, cc = builders[:7]
+    dcr, dbst, dst, dest, dbdr, ddr, dedr = builders[7:]
     ac.pushi32(1); ac.pop(-1, 'a_count'); ac.pushi16(0); ac.ret()
     ast.pushref(0xC3, -1, 'a_count'); ast.pushi32(1); ast.add()
     ast.pop(-1, 'a_count'); ast.pushi16(0); ast.ret()
@@ -657,12 +663,32 @@ def build_scene():
     bst.pop(-1, 'b_count'); bst.pushi16(0); bst.ret()
     bdr.pushref(0xC3, -1, 'b_count'); bdr.ret()
     cc.pushi32(1); cc.pop(-5, 'g_cc'); cc.pushi16(0); cc.ret()
+    # objD: one instance var, seven entries. Create sets d = 0; each
+    # frame the documented subtype order runs begin (+1), normal (*2),
+    # end (+100) steps, then begin (*10), normal (return d), end
+    # (+10000) draws. The draw status after 3 frames is 4629420 iff
+    # dispatch follows the subtype values, not the list order.
+    dcr.pushi32(0); dcr.pop(-1, 'd_count'); dcr.pushi16(0); dcr.ret()
+    dbst.pushref(0xC3, -1, 'd_count'); dbst.pushi32(1); dbst.add()
+    dbst.pop(-1, 'd_count'); dbst.pushi16(0); dbst.ret()
+    dst.pushref(0xC3, -1, 'd_count'); dst.pushi32(2); dst.mul()
+    dst.pop(-1, 'd_count'); dst.pushi16(0); dst.ret()
+    dest.pushref(0xC3, -1, 'd_count'); dest.pushi32(100); dest.add()
+    dest.pop(-1, 'd_count'); dest.pushi16(0); dest.ret()
+    dbdr.pushref(0xC3, -1, 'd_count'); dbdr.pushi32(10); dbdr.mul()
+    dbdr.pop(-1, 'd_count'); dbdr.pushi16(0); dbdr.ret()
+    ddr.pushref(0xC3, -1, 'd_count'); ddr.ret()
+    dedr.pushref(0xC3, -1, 'd_count'); dedr.pushi32(10000); dedr.add()
+    dedr.pop(-1, 'd_count'); dedr.pushi16(0); dedr.ret()
 
     names = ['objA_Create', 'objA_Step', 'objA_Draw',
-             'objB_Create', 'objB_Step', 'objB_Draw', 'gml_RoomCC_test']
+             'objB_Create', 'objB_Step', 'objB_Draw', 'gml_RoomCC_test',
+             'objD_Create', 'objD_BeginStep', 'objD_Step', 'objD_EndStep',
+             'objD_DrawBegin', 'objD_Draw', 'objD_DrawEnd']
     var_specs = [('a_count', -1, 0, sites['a_count']),
                  ('b_count', -1, 1, sites['b_count']),
-                 ('g_cc', -5, 2, sites['g_cc'])]
+                 ('g_cc', -5, 2, sites['g_cc']),
+                 ('d_count', -1, 3, sites['d_count'])]
 
     # documented GEN8 tail: NumberCount + Numbers = the room order list
     gen8 = bytearray(128)
@@ -670,16 +696,24 @@ def build_scene():
     gen8 += struct.pack('<2I', 2, 1) + struct.pack('<I', 0)  # order: [1, 0]
 
     # ---- OBJT with verified events sections ----
-    bindings = [('objA', (0, 1, 2)), ('objB', (3, 4, 5)), ('objC', None)]
+    # (name, [(event type, subtype, code index), ...]) - objD lists its
+    # Step subtypes as [0, 2, 1] and Draw as [0, 73, 72], shuffled
+    # against the documented begin/normal/end execution order.
+    bindings = [('objA', [(0, 0, 0), (3, 0, 1), (8, 0, 2)]),
+                ('objB', [(0, 0, 3), (3, 0, 4), (8, 0, 5)]),
+                ('objC', None),
+                ('objD', [(0, 0, 7),
+                          (3, 0, 9), (3, 2, 10), (3, 1, 8),
+                          (8, 0, 12), (8, 73, 13), (8, 72, 11)])]
     nobj = len(bindings)
     hdr = 4 + 4 * nobj
     rec_stride = 136  # 44 prefix + 36 physics + 56 events header
     recs_abs_rel = hdr
     lists_rel = recs_abs_rel + nobj * rec_stride
-    objt = bytearray(lists_rel + 2 * (3 * 8 + 3 * 12 + 3 * 56) + 4)
+    objt = bytearray(lists_rel)
     struct.pack_into('<I', objt, 0, nobj)
-    cur = lists_rel
     ptr_fixups = []  # (objt offset of pointer, relative target)
+    empty_ptr_at = []  # unbound event lists -> final zero word
     for i, (objname, codes) in enumerate(bindings):
         rec = recs_abs_rel + i * rec_stride
         struct.pack_into('<i', objt, rec + 24, -1)  # parent
@@ -687,26 +721,40 @@ def build_scene():
         struct.pack_into('<I', objt, rec + 8, 1)    # visible
         ev = rec + 80
         struct.pack_into('<I', objt, ev, 13)
-        for etype in range(13):
-            ptr_fixups.append((ev + 4 + 4 * etype, len(objt) - 4))
+        bound = {}
         if codes is not None:
-            for etype, code_id in zip((0, 3, 8), codes):
-                lst = cur
-                struct.pack_into('<I', objt, lst, 1)
-                struct.pack_into('<I', objt, lst + 4, 0)
-                ptr_fixups.append((lst + 4, lst + 8))
-                event = lst + 8
-                struct.pack_into('<I', objt, event, 0)      # subtype
-                struct.pack_into('<I', objt, event + 4, 1)  # 1 action
-                struct.pack_into('<I', objt, event + 8, 0)
-                ptr_fixups.append((event + 8, event + 12))
-                action = event + 12
-                struct.pack_into('<7I', objt, action, 1, 603, 7, 0, 0, 1, 2)
-                struct.pack_into('<i', objt, action + 32, code_id)
-                struct.pack_into('<i', objt, action + 40, 1)
-                struct.pack_into('<i', objt, action + 44, -1)
-                cur = action + 56
-                ptr_fixups.append((ev + 4 + 4 * etype, lst))
+            for etype, subtype, code_id in codes:
+                bound.setdefault(etype, []).append((subtype, code_id))
+        for etype in range(13):
+            if etype not in bound:
+                empty_ptr_at.append(ev + 4 + 4 * etype)
+        for etype, events in bound.items():
+            lst = len(objt)
+            objt += struct.pack('<I', len(events))
+            ptr_fixups.append((ev + 4 + 4 * etype, lst))
+            events_base = lst + 4 + 4 * len(events)
+            for k in range(len(events)):
+                ptr_fixups.append((lst + 4 + 4 * k, events_base + 68 * k))
+            objt += b'\0' * (4 * len(events))
+            for subtype, code_id in events:
+                event = len(objt)
+                objt += struct.pack('<I', subtype)
+                objt += struct.pack('<I', 1)  # 1 action
+                ptr_fixups.append((len(objt), event + 12))
+                objt += b'\0' * 4
+                action = len(objt)  # 56 bytes, verified action layout
+                objt += struct.pack('<7I', 1, 603, 7, 0, 0, 1, 2)
+                objt += b'\0' * 4
+                objt += struct.pack('<i', code_id)
+                objt += b'\0' * 4
+                objt += struct.pack('<i', 1)
+                objt += struct.pack('<i', -1)
+                objt += b'\0' * 8
+                assert len(objt) == action + 56
+    final_word = len(objt)
+    objt += b'\0' * 4
+    for at in empty_ptr_at:
+        ptr_fixups.append((at, final_word))
 
     code_abs = 8 + 8 + len(gen8) + 8
     ncode = len(builders)
@@ -734,7 +782,7 @@ def build_scene():
     # records with the extra word appended (explicit fixture assumption) ----
     room_abs = objt_abs + len(objt) + 8
     instances = [  # room -> [(x, y, object_id, instance_id, creation_code)]
-        [(10, 20, 2, 100000, -1)],
+        [(10, 20, 2, 100000, -1), (70, 80, 3, 100003, -1)],
         [(30, 40, 0, 100001, -1), (50, 60, 1, 100002, 6)],
     ]
     room_hdr = 4 + 4 * len(instances)
@@ -763,7 +811,7 @@ def build_scene():
             struct.pack_into('<2f', room, cur + 20, 1.0, 1.0)
             struct.pack_into('<I', room, cur + 28, 0xFFFFFFFF)
             struct.pack_into('<f', room, cur + 32, 0.0)
-            struct.pack_into('<I', room, cur + 36, 0)  # v16 extra word
+            struct.pack_into('<I', room, cur + 36, 0xFFFFFFFF)  # v16 marker word
             cur += 40
 
     strg_abs = room_abs + len(room) + 8

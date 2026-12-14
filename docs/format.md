@@ -230,15 +230,17 @@ counts only; no game content read or retained):
   runs without. Builtin variables use ID -6. A local reference without a
   chain fails explicitly as an unlinked variable.
 
-Structural consistency is not runtime proof: calling conventions, argument
-counts and event dispatch order remain to be verified.
+Structural consistency is not runtime proof: calling conventions and
+argument counts remain to be verified. Event dispatch order inside a
+frame is documented (see the scene runner section below) and is covered
+by synthetic fixtures only, not by any shipped game.
 
 ## Synthetic Create/Step/Draw startup harness (src/common/startup.c)
 
 Our own event-loop contract for testing, not a GameMaker ROOM loader. The
-caller supplies the startup room order explicitly in a StartupPlan; nothing
-reads GEN8 room order or ROOM chunks, because the v16 GEN8 room-order field
-(the old PaddingNumbers claim) is not verified. Each harness room lists its objects
+caller supplies the startup room order explicitly in a StartupPlan; the
+harness itself reads no GEN8 or ROOM chunks (the scene runner below does,
+through the verified GEN8 room-order tail and ROOM pointer table). Each harness room lists its objects
 explicitly, and each object maps to three reference-free v16 code entries:
 create returns the initial frame counter, step returns the per-frame counter
 delta, draw returns a frame status value. Room startup runs every object's
@@ -290,20 +292,26 @@ one per documented event type; each event is a subtype word plus an
 actions pointer list; each action is 14 words whose documented constants
 hold except the second word (usually 603, not always), and every action's
 CODE index is valid. tools/check_room_layout.py verifies this model.
-ROOM instance lists anchor at the room record's offset-48 pointer in most
-rooms, but the roughly 44-byte instance records do not match the older
-36-byte public layout and their fields are unverified.
+ROOM instance lists anchor at the room record's offset-48 pointer: a
+plain count followed by absolute pointers to 40-byte v16 instance
+records (the documented 36-byte layout plus one extra word at offset
+36, constant 0xFFFFFFFF in the checked archive). Verified fields:
+X/Y at 0/4, ObjectID at 8, InstanceID at 12, CreationCodeID at 16,
+scale X/Y at 20/24. tools/check_room_layout.py verifies this model too.
 
 The binary scene runner (src/common/scene.c) binds Create/Step/Draw events
 to CODE entries through this OBJT model and dispatches them to placed
 instances. Placements are either explicit harness input or read from a
-binary ROOM chunk: the startup room follows the documented GEN8 room-order
-list (the NumberCount + Numbers tail, formerly PaddingNumbers), and each
-room's GameObjects are a documented pointer table of v16 instance records.
-Public docs establish the pointer-table shape, the field order through
-Rotation and one extra v16 word per record. Explicit fixture assumptions,
-not verified against any shipped game: the extra word is appended at the
-record end, records are 40 bytes, the list header is a plain count, and
-creation code runs after the Create event. One placement per object index;
+binary ROOM chunk: the startup room follows the GEN8 room-order list (the
+NumberCount + Numbers tail, formerly PaddingNumbers), and each room's
+GameObjects are the verified pointer table described above. Creation
+code running after the Create event is documented GML behavior, verified
+here only against synthetic fixtures. One placement per object index;
 instance variables use the VM's self-core storage. Event code returns a
 status value by synthetic contract.
+
+Within a frame, each object's Step and Draw lists dispatch in the
+documented subtype order (public corrections wiki: Step 1 begin, 0
+normal, 2 end; Draw 72 begin, 0 normal, 73 end), not in list order.
+The scene fixture stores objD's events shuffled against that order with
+order-dependent arithmetic, so a list-order dispatch fails the check.

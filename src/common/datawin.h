@@ -142,6 +142,10 @@ uint32_t dw_room_instance_count(const DwFile *dw, const DwRoomDef *room);
    given type (Create 0, Step 3, Draw 8), or -1 when absent or invalid. */
 int dw_objt_event_code(const DwFile *dw, const DwObjDef *obj,
                        uint32_t event_type);
+/* Same, but for the event with the given documented subtype
+   (Step 0/1/2 = normal/begin/end, Draw 0/72/73 = normal/begin/end). */
+int dw_objt_event_code_subtype(const DwFile *dw, const DwObjDef *obj,
+                               uint32_t event_type, uint32_t subtype);
 /* FUNC definitions (counted v15/v16 list). */
 int dw_func_def(const DwFile *dw, uint32_t index, DwRefDef *out);
 

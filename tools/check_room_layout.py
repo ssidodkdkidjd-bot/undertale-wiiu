@@ -15,15 +15,15 @@ list), and each action is 14 u32 fields whose documented constants hold
 except the second word (usually 603, not always). The CODE index in each
 action is always valid.
 
-ROOM state: the room record's pointer at offset 48 leads to a
-count-prefixed list of about-44-byte records carrying instance-ID-range
-values in most rooms, but the record's field layout does not match the
-older 36-byte documentation and is reported as unverified anchor stats
-rather than a field-level model.
+ROOM model (verified on a real WAD16 archive, aggregate counts only): the
+room record's offset-48 pointer leads to a count-prefixed pointer table
+of 40-byte instance records (the older 36-byte fields plus one extra v16
+word at offset 36, always the marker 0xFFFFFFFF). Every instance's object
+index, instance ID, creation code index and scales are validated.
 
-What this settles: the object events layout. What it does not settle: the
-room instance record fields, event dispatch order, creation code
-semantics, or any runtime behavior.
+What this settles: the object events layout and the room instance layout.
+What it does not settle: event dispatch order, creation code ordering, or
+any runtime behavior.
 """
 import argparse
 import json
@@ -187,22 +187,32 @@ def check_rooms(buf, chunks, object_count, code_count):
         count = u32(buf, obj_list)
         if count > MAX_INSTANCES or obj_list + 4 + 36 * count > end:
             continue
-        # Field-level interpretation is not verified; count anchors only.
-        id_like = 0
+        # Verified pointer-table model: count + absolute pointers to
+        # 40-byte records; the extra v16 word is the marker 0xFFFFFFFF.
+        good = True
         for i in range(count):
-            inst = obj_list + 4 + 44 * i
-            if inst + 44 > end:
-                break
             inst_total += 1
-            if any(100000 <= u32(buf, inst + f) <= 5000000
-                   for f in range(0, 44, 4)):
-                id_like += 1
-        inst_ok += id_like
-        rooms_ok += 1
-    return {'rooms_with_instance_list': rooms_ok, 'rooms_total': len(records),
-            'id_anchored_records_44b': inst_ok, 'instances_total_44b': inst_total,
-            'record_field_layout': 'unverified',
-            'consistent': False}
+            rp = u32(buf, obj_list + 4 + 4 * i)
+            if rp % 4 or not start <= rp <= end - 40:
+                good = False
+                continue
+            oid = i32(buf, rp + 8)
+            iid = u32(buf, rp + 12)
+            cc = i32(buf, rp + 16)
+            sx, sy = f32(buf, rp + 20), f32(buf, rp + 24)
+            ok = (0 <= oid < object_count
+                  and 100000 <= iid <= 5000000
+                  and -1 <= cc < code_count
+                  and 0.001 <= abs(sx) <= 1000
+                  and 0.001 <= abs(sy) <= 1000
+                  and u32(buf, rp + 36) == 0xFFFFFFFF)
+            inst_ok += ok
+            good = good and ok
+        rooms_ok += good
+    return {'rooms_consistent': rooms_ok, 'rooms_total': len(records),
+            'instances_consistent': inst_ok, 'instances_total': inst_total,
+            'consistent': rooms_ok == len(records)
+            and inst_ok == inst_total}
 
 
 def check(buf, chunks):
@@ -226,7 +236,7 @@ def check(buf, chunks):
         'room_count': rooms['rooms_total'],
         'objt_events': objt,
         'room_instances': rooms,
-        'consistent': objt['consistent'] ,
+        'consistent': objt['consistent'] and rooms['consistent'],
     }
 
 

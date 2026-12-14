@@ -63,8 +63,12 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
         DwObjDef obj;
         if (dw_objt_def(dw, res->object_index, &obj)) goto done;
         res->create_code = dw_objt_event_code(dw, &obj, SCENE_EVENT_CREATE);
-        res->step_code = dw_objt_event_code(dw, &obj, SCENE_EVENT_STEP);
-        res->draw_code = dw_objt_event_code(dw, &obj, SCENE_EVENT_DRAW);
+        res->step_code = dw_objt_event_code_subtype(dw, &obj, SCENE_EVENT_STEP, 0);
+        res->step_begin_code = dw_objt_event_code_subtype(dw, &obj, SCENE_EVENT_STEP, 1);
+        res->step_end_code = dw_objt_event_code_subtype(dw, &obj, SCENE_EVENT_STEP, 2);
+        res->draw_code = dw_objt_event_code_subtype(dw, &obj, SCENE_EVENT_DRAW, 0);
+        res->draw_begin_code = dw_objt_event_code_subtype(dw, &obj, SCENE_EVENT_DRAW, 72);
+        res->draw_end_code = dw_objt_event_code_subtype(dw, &obj, SCENE_EVENT_DRAW, 73);
         if (res->create_code >= 0) {
             VmVal ret = vm_int(0);
             if (vm_call_code(vm, res->create_code, NULL, 0, &ret)) goto done;
@@ -77,22 +81,33 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
             res->cc_calls++;
         }
     }
+    /* documented frame order: begin step, step, end step, then
+       draw begin, draw, draw end (subtypes 1, 0, 2 and 72, 0, 73) */
     for (uint32_t f = 0; f < plan->frames; f++) {
         for (uint32_t i = 0; i < out->count; i++) {
             SceneObjectResult *res = &out->objects[i];
-            if (res->step_code >= 0) {
-                VmVal ret = vm_int(0);
-                if (vm_call_code(vm, res->step_code, NULL, 0, &ret)) goto done;
-                res->step_calls++;
+            int32_t steps[3] = {res->step_begin_code, res->step_code,
+                                res->step_end_code};
+            for (int k = 0; k < 3; k++) {
+                if (steps[k] >= 0) {
+                    VmVal ret = vm_int(0);
+                    if (vm_call_code(vm, steps[k], NULL, 0, &ret)) goto done;
+                    res->step_calls++;
+                }
             }
         }
         for (uint32_t i = 0; i < out->count; i++) {
             SceneObjectResult *res = &out->objects[i];
-            if (res->draw_code >= 0) {
-                VmVal ret = vm_int(0);
-                if (vm_call_code(vm, res->draw_code, NULL, 0, &ret)) goto done;
-                res->draw_calls++;
-                res->draw_status = vm_to_int(vm, ret);
+            int32_t draws[3] = {res->draw_begin_code, res->draw_code,
+                                res->draw_end_code};
+            for (int k = 0; k < 3; k++) {
+                if (draws[k] >= 0) {
+                    VmVal ret = vm_int(0);
+                    if (vm_call_code(vm, draws[k], NULL, 0, &ret)) goto done;
+                    res->draw_calls++;
+                    if (k == 1)
+                        res->draw_status = vm_to_int(vm, ret);
+                }
             }
         }
     }
