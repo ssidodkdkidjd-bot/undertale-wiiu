@@ -49,7 +49,7 @@ typedef struct {
     uint32_t strg_offsets_off;  /* absolute offset of the offsets array */
 
     /* CODE */
-    int code_version;           /* 14 or 15, from entry layout probe */
+    int code_version;           /* 14 or 15, from GEN8; 0 if unsupported or unavailable */
     uint32_t code_count;
     uint32_t code_list_off;     /* absolute offset of pointer array */
 
