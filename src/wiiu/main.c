@@ -172,7 +172,7 @@ static void run_v16linked_selftest(StartupScene *scene) {
 static void run_scene_selftest(StartupScene *scene) {
     DwFile dw;
     int loaded = dw_open(&dw, fixture_scene_win, fixture_scene_win_size) == 0 &&
-        dw.code_version == 16 && dw.objt_count == 3;
+        dw.code_version == 16 && dw.objt_count == 4;
     check("scene fixture opens with OBJT", loaded);
     if (!loaded) { scene->scene_pass = 0; return; }
     ScenePlacement placements[] = {{0}, {1}, {2}};
@@ -226,6 +226,25 @@ static void run_roomscene_selftest(StartupScene *scene) {
           && sr.objects[1].draw_status == 206);
     scene->scene_pass = scene->scene_pass && ok
         && sr.objects[1].cc_calls == 1;
+    /* Documented subtype order (Step 1/0/2, Draw 72/0/73) against a
+       fixture whose lists store the events shuffled: only subtype-aware
+       dispatch reproduces the order-dependent objD counter. */
+    ScenePlan order_plan = {NULL, 0, 3, 0};
+    SceneResult osr;
+    int ook = scene_run(&dw, &order_plan, &osr) == 0;
+    check("subtype events bound out of list order",
+          ook && osr.count == 2 && osr.objects[1].instance_id == 100003
+          && osr.objects[1].step_begin_code == 8
+          && osr.objects[1].step_code == 9
+          && osr.objects[1].step_end_code == 10
+          && osr.objects[1].draw_begin_code == 11
+          && osr.objects[1].draw_code == 12
+          && osr.objects[1].draw_end_code == 13);
+    check("frame dispatch follows subtype order",
+          ook && osr.objects[1].create_calls == 1
+          && osr.objects[1].step_calls == 9
+          && osr.objects[1].draw_calls == 9
+          && osr.objects[1].draw_status == 4629420);
 }
 
 static void show_startup(const StartupScene *scene) {
