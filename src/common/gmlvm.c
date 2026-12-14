@@ -628,9 +628,9 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
             } else if (dtype == 6) { /* string */
                 VmVal v = vm_undef();
                 v.tag = VT_STR_PTR;
-                v.s = bk_u32(b, pc + 4);
-                if (!dw_str(vm->dw, v.s)) {
-                    vm_fail(vm, "bad string pointer", pc);
+                v.s = end - pc >= 8u ? dw_str_index(vm->dw, bk_u32(b, pc + 4)) : 0;
+                if (!v.s) {
+                    vm_fail(vm, "bad string literal index", pc);
                     goto out;
                 }
                 if (vm_push(vm, v)) goto out;
