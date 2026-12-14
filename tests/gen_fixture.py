@@ -284,30 +284,108 @@ def build():
 
 
 def build_v16():
-    """Assemble a separate v16 startup test with no reference tables."""
+    """Assemble a separate v16 test fixture with no reference tables.
+
+    Entries use only the documented reference-free v16 subset: constants,
+    conversions, arithmetic, comparisons, branches, dup/popz and STRG
+    literals. No reference instructions or definition tables.
+    """
     def chunk(tag, data):
         return struct.pack('<4sI', tag, len(data)) + data
 
-    code = Asm()
-    code.pushi16(1)
-    code.branch(0xB7, 2)
-    code.exit()
-    code.pushi16(20)
-    code.pushi16(22)
-    code.add()
-    code.ret()
+    def startup(a):
+        a.pushi16(1)
+        a.branch(0xB7, 2)
+        a.exit()
+        a.pushi16(20)
+        a.pushi16(22)
+        a.add()
+        a.ret()
+
+    def floats(a):
+        # (6 * 6) + 6 via dup, in f64
+        a.pushcst_f64(6.0)
+        a.emit(0, 0, F64, 0x86)  # dup
+        a.mul(F64, F64)
+        a.pushcst_f64(6.0)
+        a.add(F64, F64)
+        a.ret(F64)
+
+    def string(a):
+        a.pushcst_str(0)  # placeholder, patched with the literal's STRG index
+        a.ret(STR)
+
+    def compare(a):
+        a.pushi16(99)
+        a.popz()
+        a.pushi16(5)
+        a.pushi16(5)
+        a.cmp(3)  # EQ
+        a.branch(0xB7, 3)  # true: skip the pushi16 0 + ret below
+        a.pushi16(0)
+        a.ret()
+        a.pushi16(1)
+        a.ret()
+
+    entries = [
+        ('v16_startup', startup), ('v16_float', floats),
+        ('v16_string', string), ('v16_cmp', compare),
+    ]
+    literal = 'hello v16'
+    blobs = []
+    for name, fn in entries:
+        a = Asm()
+        fn(a)
+        blobs.append((name, a))
 
     gen8 = bytearray(104)
     gen8[1] = 16
-    entry = 8 + 8 + len(gen8) + 8 + 8
-    strg_body = entry + 20 + len(code.buf) + 8
-    record = strg_body + 8
-    label = b'v16_startup'
-    strings = struct.pack('<3I', 1, record, len(label)) + label + b'\0'
-    record_bytes = struct.pack('<IIHHiI', record + 4, len(code.buf), 0, 0, 8, 0)
+    code_abs = 8 + 8 + len(gen8) + 8
+    ncode = len(blobs)
+    code_hdr = 4 + 4 * ncode
+    recs_start = code_hdr
+    bc_start = code_hdr + 20 * ncode
+    code_body = bytearray(bc_start + sum(len(a.buf) for _, a in blobs))
+    struct.pack_into('<I', code_body, 0, ncode)
+
+    bc = bc_start
+    rec_info = []
+    for i, (name, a) in enumerate(blobs):
+        rec = recs_start + 20 * i
+        struct.pack_into('<I', code_body, 4 + 4 * i, code_abs + rec)
+        struct.pack_into('<I', code_body, rec + 4, len(a.buf))
+        struct.pack_into('<HH', code_body, rec + 8, 0, 0)
+        struct.pack_into('<i', code_body, rec + 12, bc - rec - 12)
+        code_body[bc:bc + len(a.buf)] = a.buf
+        rec_info.append((name, rec))
+        bc += len(a.buf)
+
+    strg_abs = code_abs + len(code_body) + 8  # STRG chunk header
+    names = [n for n, _ in blobs] + [literal]
+    strg_body = bytearray(struct.pack('<I', len(names)))
+    strg_body += b'\0' * (4 * len(names))
+    chars = strg_abs + 4 + 4 * len(names)
+    name_ptr = {}
+    for i, n in enumerate(names):
+        b = n.encode()
+        struct.pack_into('<I', strg_body, 4 + 4 * i, chars)
+        strg_body += struct.pack('<I', len(b)) + b + b'\0'
+        name_ptr[n] = chars + 4
+        chars += 4 + len(b) + 1
+    for name, rec in rec_info:
+        struct.pack_into('<I', code_body, rec, name_ptr[name])
+
+    # patch the string constant in v16_string to the literal's STRG index
+    bc_abs = bc_start
+    for name, a in blobs:
+        if name == 'v16_string':
+            code_body[bc_abs + 4:bc_abs + 8] = struct.pack('<I', names.index(literal))
+            break
+        bc_abs += len(a.buf)
+
     return chunk(b'FORM', chunk(b'GEN8', gen8)
-                 + chunk(b'CODE', struct.pack('<2I', 1, entry) + record_bytes + code.buf)
-                 + chunk(b'STRG', strings))
+                 + chunk(b'CODE', bytes(code_body))
+                 + chunk(b'STRG', bytes(strg_body)))
 
 
 def build_startup():
