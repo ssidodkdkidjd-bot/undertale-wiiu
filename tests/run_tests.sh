@@ -68,8 +68,20 @@ check "v16 linked: unsupported reference type is explicit" \
     "call failed: unsupported variable reference type" \
     "$(./gmlrun call tests/fixture_v16linked.win v16_badtype 2>&1 | sed 's/ (pc=.*//')"
 
-check "v16 linked: locals are explicitly unsupported" \
-    "call failed: v16 locals via CodeLocals are not supported" \
+check "v16 linked: locals and arguments run" \
+    "= 42" \
+    "$(./gmlrun call tests/fixture_v16linked.win gml_Script_add2 20 22)"
+
+check "v16 linked: local store and load round trip" \
+    "= 42" \
+    "$(./gmlrun call tests/fixture_v16linked.win v16_localuse)"
+
+check "v16 linked: caller passes arguments by stack" \
+    "= 42" \
+    "$(./gmlrun call tests/fixture_v16linked.win v16_main2)"
+
+check "v16 linked: unlinked local reference is explicit" \
+    "call failed: unlinked variable load" \
     "$(./gmlrun call tests/fixture_v16linked.win v16_local 2>&1 | sed 's/ (pc=.*//')"
 
 python3 tests/gen_fixture.py tests/fixture_startup.win --startup
