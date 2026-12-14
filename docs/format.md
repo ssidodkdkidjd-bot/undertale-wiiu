@@ -88,7 +88,7 @@ Bytecode 15 and 16 entry (20 bytes):
     12  i32 bytecode_rel_offset     # absolute address of THIS field + value = bytecode start
     16  u32 offset field           # not a file pointer to the bytecode
 
-The bytecode may precede the record. The signed displacement is relative to the address of the displacement field itself, and instructions must lie in CODE. The reader handles v14 through v16 CODE record layouts. The VM still executes only a provisional v15 subset. The [public v15 vs v16 notes](https://github.com/UnderminersTeam/UndertaleModTool/wiki/Bytecode-version-differences) call out LANG and ROOM instance PreCreate as observed file-format differences, not a complete audit of VM behavior.
+The bytecode may precede the record. The signed displacement is relative to the address of the displacement field itself, and instructions must lie in CODE. The reader handles v14 through v16 CODE record layouts. The VM executes a provisional v15 subset and an experimental reference-free v16 subset (small integer arithmetic and branches). Archives with v16 variable or function definitions are not executable yet. The [public v15 vs v16 notes](https://github.com/UnderminersTeam/UndertaleModTool/wiki/Bytecode-version-differences) call out LANG and ROOM instance PreCreate as observed file-format differences, not a complete audit of VM behavior.
 
 ## VARI / FUNC (prototype fixture layout)
 
