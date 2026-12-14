@@ -131,5 +131,54 @@ class CodeLayoutTests(unittest.TestCase):
         self.assertIn('VM accepts bytecode v15 only', result.stderr)
 
 
+class StringLiteralTests(unittest.TestCase):
+    def run_case(self, index, issue=None):
+        # The name remains an absolute pointer. The operand is a table index.
+        gen8 = bytearray(104)
+        gen8[1] = 15
+        code_start = 8 + 8 + len(gen8) + 8
+        entry = code_start + 8
+        instructions = struct.pack('<3I', 0xC0060000, index, 0x9C060000)
+        strg = entry + 20 + len(instructions) + 8
+        name_record = strg + 12
+        name = name_record + 4
+        literal_record = name_record + 4 + len(b'init\0')
+        code = (struct.pack('<2I', 1, entry)
+                + struct.pack('<IIHHiI', name, len(instructions), 0, 0, 8, 0)
+                + instructions)
+        count = 0x40000002 if issue == 'table overflow' else 2
+        end_byte = b'!' if issue == 'missing terminator' else b'\0'
+        strings = (struct.pack('<3I', count, name_record, literal_record)
+                   + struct.pack('<I', 4) + b'init\0'
+                   + struct.pack('<I', 5) + b'hello' + end_byte)
+        # Extra bytes after STRG must not rescue a table that runs past STRG.
+        raw = archive(chunk(b'GEN8', gen8), chunk(b'CODE', code),
+                      chunk(b'STRG', strings), chunk(b'JUNK', b'\0' * 64))
+        runner = str(PROBE.parents[1] / 'gmlrun')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'literal.win'
+            path.write_bytes(raw)
+            dis = subprocess.check_output([runner, 'dis', str(path), '0'],
+                                          text=True, timeout=5)
+            call = subprocess.run([runner, 'call', str(path), 'init'],
+                                  capture_output=True, text=True, timeout=5)
+        return call, dis
+
+    def test_literal_uses_index_not_absolute_pointer(self):
+        call, dis = self.run_case(1)
+        self.assertEqual(call.returncode, 0, call.stderr)
+        self.assertEqual(call.stdout.strip(), '= "hello"')
+        self.assertIn('pushcst "hello"', dis)
+
+    def test_bad_literal_indexes_and_records_are_rejected(self):
+        for index, issue in [(2, None), (1, 'table overflow'),
+                             (1, 'missing terminator')]:
+            with self.subTest(index=index, issue=issue):
+                call, dis = self.run_case(index, issue)
+                self.assertEqual(call.returncode, 1)
+                self.assertIn('bad string literal index', call.stderr)
+                self.assertIn('pushcst <invalid string index>', dis)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
