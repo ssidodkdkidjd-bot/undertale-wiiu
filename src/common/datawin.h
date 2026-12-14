@@ -59,6 +59,8 @@ typedef struct {
     uint32_t vari_count, vari_list_off;
     uint32_t func_count;        /* declared FUNC records; does not include locals */
     uint32_t func_content_off;
+    uint32_t codelocals_count;  /* documented debugger metadata after FUNC */
+    uint32_t codelocals_off;    /* absolute offset of the CodeLocals count */
 } DwFile;
 
 int dw_open(DwFile *dw, const void *data, size_t size);
@@ -74,8 +76,19 @@ uint32_t dw_str_len(const DwFile *dw, uint32_t str_ptr);
 /* CODE entries (v14 through v16). count comes from dw.code_count. */
 int dw_code_entry(const DwFile *dw, uint32_t index, DwCodeEntry *out);
 
+/* CodeLocals record bounds: locals_count Index/Name pairs follow the
+   record's code-entry name. Parsed for container completeness; execution
+   resolves locals through VARI chains instead (see docs/format.md). */
+typedef struct {
+    uint32_t name;          /* code entry name (string ptr) */
+    uint32_t locals_count;
+    uint32_t locals_off;    /* absolute offset of the Index/Name pairs */
+} DwCodeLocals;
+
 /* VARI definitions. */
 int dw_vari_def(const DwFile *dw, uint32_t index, DwRefDef *out);
+/* CodeLocals records (counted list after the FUNC function records). */
+int dw_codelocals_def(const DwFile *dw, uint32_t index, DwCodeLocals *out);
 /* FUNC definitions (counted v15/v16 list). */
 int dw_func_def(const DwFile *dw, uint32_t index, DwRefDef *out);
 
