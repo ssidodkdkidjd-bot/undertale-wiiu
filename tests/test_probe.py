@@ -333,5 +333,39 @@ class InstructionBoundaryTests(unittest.TestCase):
             self.assertIn(message, result.stderr)
 
 
+class RoomMetadataTests(unittest.TestCase):
+    def test_reads_explicit_room_index_not_startup_order(self):
+        gen8 = bytearray(104)
+        gen8[1] = 16
+        struct.pack_into('<4I', gen8, 44, 1, 0, 0, 1500)
+        start = 8 + 8 + len(gen8) + 8
+        result = {'room_index': 1, 'room_count': 2,
+                  'width': 640, 'height': 480, 'speed': 30}
+        rooms = (struct.pack('<3I', 2, start + 12, start + 32)
+                 + struct.pack('<5I', 0, 0, 320, 240, 60)
+                 + struct.pack('<5I', 0, 0, 640, 480, 30))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'rooms.win'
+            for label, body, valid in (
+                ('two rooms', rooms, True),
+                ('short record', rooms[:-1], False),
+                ('table too large', struct.pack('<I', 99) + rooms[4:], False),
+                ('record inside table', rooms[:8] + struct.pack('<I', start) + rooms[12:], False),
+            ):
+                with self.subTest(case=label):
+                    raw = archive(chunk(b'GEN8', gen8), chunk(b'ROOM', body))
+                    path.write_bytes(raw)
+                    proc = subprocess.run([sys.executable, str(PROBE), str(path),
+                                           '--room-index', '1'], capture_output=True,
+                                          text=True, timeout=5)
+                    self.assertEqual(path.read_bytes(), raw)
+                    if valid:
+                        self.assertEqual(proc.returncode, 0, proc.stderr)
+                        self.assertEqual(json.loads(proc.stdout), result)
+                    else:
+                        self.assertEqual(proc.returncode, 1, proc.stderr)
+                        self.assertEqual(proc.stdout, '')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
