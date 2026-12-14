@@ -65,6 +65,12 @@ typedef struct {
     /* OBJT */
     uint32_t objt_count;
     uint32_t objt_list_off;
+
+    /* ROOM and GEN8 room order */
+    uint32_t room_count;
+    uint32_t room_list_off;
+    uint32_t room_order_off;   /* absolute offset of the GEN8 Numbers list */
+    uint32_t room_order_count;
 } DwFile;
 
 int dw_open(DwFile *dw, const void *data, size_t size);
@@ -106,8 +112,32 @@ int dw_vari_def(const DwFile *dw, uint32_t index, DwRefDef *out);
 /* CodeLocals records (counted list after the FUNC function records). */
 int dw_codelocals_def(const DwFile *dw, uint32_t index, DwCodeLocals *out);
 
+/* ROOM record fields used by the scene runner. */
+typedef struct {
+    uint32_t name, caption;
+    uint32_t width, height, speed;
+    uint32_t obj_list_off;   /* absolute offset of the GameObjects list */
+} DwRoomDef;
+
+/* One room instance from the GameObjects pointer table. The v16 record is
+   the documented 36-byte layout plus one undocumented extra word. */
+typedef struct {
+    int32_t x, y;
+    int32_t object_id;
+    uint32_t instance_id;
+    int32_t creation_code_id;
+} DwInstance;
+
 /* OBJT object records (absolute pointer table). */
 int dw_objt_def(const DwFile *dw, uint32_t index, DwObjDef *out);
+/* ROOM records (absolute pointer table). */
+int dw_room_def(const DwFile *dw, uint32_t index, DwRoomDef *out);
+/* Startup room index from the GEN8 room order list, or -1 when absent. */
+int dw_startup_room(const DwFile *dw);
+/* Room instance i of a room, read through the GameObjects pointer table. */
+int dw_room_instance(const DwFile *dw, const DwRoomDef *room, uint32_t index,
+                     DwInstance *out);
+uint32_t dw_room_instance_count(const DwFile *dw, const DwRoomDef *room);
 /* CODE entry index bound to the first action of the first event of the
    given type (Create 0, Step 3, Draw 8), or -1 when absent or invalid. */
 int dw_objt_event_code(const DwFile *dw, const DwObjDef *obj,
