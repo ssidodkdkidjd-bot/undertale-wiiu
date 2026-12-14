@@ -210,3 +210,13 @@ counter, step returns the per-frame counter delta, draw returns a frame
 status value. tests/gen_fixture.py --startup builds the matching synthetic
 fixture. The host smoke test places 'alt' first in the plan to verify
 that explicit order, rather than CODE table order, picks the startup room.
+
+## OBJT fixed record prefix (probe only)
+
+tools/probe_datawin.py --object-index reads the documented GMS 1.x OBJT
+pointer table (https://tomat.dev/undertale/unpacking-corrected) and returns
+numeric fields from the fixed record prefix: sprite index, visible/solid/
+persistent flags, depth, parent and texture mask ids. The name reference and
+the variable-length physics/event tail are not read; the source notes extra
+floats sometimes appear there under unknown conditions. This is metadata
+inspection for later object loading, not object instantiation support.
