@@ -213,5 +213,67 @@ class DefinitionTableTests(unittest.TestCase):
                     self.assertIn('dw_open failed', result.stderr)
 
 
+class StackFrameTests(unittest.TestCase):
+    def run_nested(self, underflow=False):
+        from gen_fixture import Asm, build
+        from unittest.mock import patch
+
+        # Run the existing two-argument addition program with one harmless
+        # scratch value left below the callee's return value. The caller's
+        # own pending operand must survive the return.
+        original_add = Asm.add
+        original_call = Asm.call
+        original_pushvar = Asm.pushvar
+
+        def pushvar_with_underflow(asm, op, inst, name):
+            if underflow and name == "argument0":
+                asm.popz()
+            original_pushvar(asm, op, inst, name)
+
+        def add_with_temporary(asm, *args):
+            if not args and not asm.func_sites:
+                # Calculate the sum, duplicate it as a disposable temporary.
+                original_add(asm, *args)
+                asm.emit(0, 0, 2, 0x86)
+            else:
+                original_add(asm, *args)
+
+        def call_with_pending_operand(asm, argc, name, *args):
+            # The fixture pushes 40 and 2 immediately ahead of this call.
+            # Insert a pending value before those arguments, then use it
+            # in a subtraction with the callee's result to see whether the caller kept it.
+            if name == 'gml_Script_add':
+                args_bytes = asm.buf[-8:]
+                del asm.buf[-8:]
+                asm.pushi16(41)
+                asm.buf.extend(args_bytes)
+                original_call(asm, argc, name, *args)
+                asm.binop(0x0D)
+                asm.ret()
+            else:
+                original_call(asm, argc, name, *args)
+
+        with (patch.object(Asm, 'add', add_with_temporary),
+              patch.object(Asm, 'call', call_with_pending_operand),
+              patch.object(Asm, 'pushvar', pushvar_with_underflow)):
+            raw = build()
+        runner = PROBE.parents[1] / 'gmlrun'
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'nested.win'
+            path.write_bytes(raw)
+            return subprocess.run([str(runner), 'call', str(path), 'gml_Script_main'],
+                                  text=True, capture_output=True, timeout=5)
+
+    def test_callee_temporaries_do_not_replace_callers_operand(self):
+        result = self.run_nested()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), '= -1')  # 41 minus (40 + 2)
+
+    def test_callee_cannot_pop_callers_operand(self):
+        result = self.run_nested(underflow=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('stack underflow', result.stderr)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
