@@ -101,6 +101,9 @@ class CodeLayoutTests(unittest.TestCase):
     def test_signed_offset_and_masked_argument_count(self):
         self.check_entry(15, -16, ['[0] test len=4 locals=2 args=3 code@0x000088'])
 
+    def test_v16_code_uses_same_relative_layout(self):
+        self.check_entry(16, -16, ['[0] test len=4 locals=2 args=3 code@0x000088'])
+
     def test_out_of_chunk_offset_is_not_used(self):
         self.check_entry(15, -200, [])
 
@@ -183,7 +186,7 @@ class StringLiteralTests(unittest.TestCase):
 class DefinitionTableTests(unittest.TestCase):
     def test_counted_functions_skip_local_metadata(self):
         gen8 = bytearray(104)
-        gen8[1] = 15
+        gen8[1] = 16
         # A single VARI entry, one FUNC entry, and a distinct CodeLocals row.
         name = 8 + 112 + 12 + 40 + 36 + 8 + 8
         vari = struct.pack('<8I', 87, 87, 91, name, 0, 7, 0, 0)
