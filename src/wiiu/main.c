@@ -17,13 +17,19 @@
 
 static int g_pass = 0, g_fail = 0;
 
+/* Prototype startup scene: the entry script supplies the caption. This is
+   not a GameMaker ROOM record and never reads assets from disk. */
+typedef struct {
+    char caption[40];
+} StartupScene;
+
 static void check(const char *desc, int ok) {
     WHBLogPrintf("[%s] %s", ok ? "PASS" : "FAIL", desc);
     if (ok) g_pass++;
     else g_fail++;
 }
 
-static void run_selftest(void) {
+static void run_selftest(StartupScene *scene) {
     DwFile dw;
     int loaded = dw_open(&dw, fixture_win, fixture_win_size) == 0;
     check("dw_open", loaded);
@@ -46,13 +52,18 @@ static void run_selftest(void) {
     ok = vm_call_script(vm, "gml_Script_main", 0, 0, &ret) == 0;
     check("call main", ok);
     const char *s = ok ? vm_string(vm, ret) : 0;
-    check("main=='hello world'", s && strcmp(s, "hello world") == 0);
+    const int valid = s && strcmp(s, "hello world") == 0;
+    check("main=='hello world'", valid);
+    if (valid) {
+        snprintf(scene->caption, sizeof scene->caption, "Script: %s", s);
+        WHBLogPrintf("Startup scene caption: %s", scene->caption);
+    }
 
     WHBLogPrintf("selftest: %d passed, %d failed", g_pass, g_fail);
     vm_destroy(vm);
 }
 
-static void show_startup(void) {
+static void show_startup(const StartupScene *scene) {
     void *buffers[2] = { NULL, NULL };
     uint32_t sizes[2];
     char summary[48];
@@ -75,7 +86,9 @@ static void show_startup(void) {
             OSScreenPutFontEx(screen, 2, 2, "GML RUNNER");
             OSScreenPutFontEx(screen, 2, 4, "Synthetic startup test");
             OSScreenPutFontEx(screen, 2, 6, summary);
-            OSScreenPutFontEx(screen, 2, 8, "No game files loaded");
+            OSScreenPutFontEx(screen, 2, 8, scene->caption[0]
+                                ? scene->caption : "Synthetic script did not complete");
+            OSScreenPutFontEx(screen, 2, 10, "No game files loaded");
             DCFlushRange(buffers[i], sizes[i]);
             OSScreenFlipBuffersEx(screen);
         }
@@ -95,9 +108,10 @@ int main(void) {
     WHBLogCafeInit();
     WHBProcInit();
     WHBLogPrint("gmlrunner skeleton: boot ok");
-    run_selftest();
+    StartupScene scene = {0};
+    run_selftest(&scene);
     WHBLogPrintf("Result: %d passed, %d failed", g_pass, g_fail);
-    show_startup();
+    show_startup(&scene);
     WHBProcShutdown();
     WHBLogCafeDeinit();
     return g_fail != 0 || g_pass != 8;
