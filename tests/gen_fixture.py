@@ -601,6 +601,23 @@ def build_v16_linked():
                  + chunk(b'STRG', bytes(strg_body)))
 
 
+def png_rgba(rows):
+    """Build a minimal standards-compliant PNG (8-bit RGBA, one IDAT)
+    from pixel rows of (r, g, b, a) tuples. zlib is Python stdlib."""
+    import zlib
+    w, h = len(rows[0]), len(rows)
+    raw = b''.join(b'\0' + b''.join(bytes(px) for px in row)
+                   for row in rows)
+
+    def chunk_(tag, data):
+        return (struct.pack('>I', len(data)) + tag + data
+                + struct.pack('>I', zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    ihdr = struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)
+    return (b'\x89PNG\r\n\x1a\n' + chunk_(b'IHDR', ihdr)
+            + chunk_(b'IDAT', zlib.compress(raw)) + chunk_(b'IEND', b''))
+
+
 def build_scene():
     """Assemble a v16 fixture with binary OBJT event bindings.
 
@@ -674,6 +691,10 @@ def build_scene():
     adr.pushref(0xC3, -1, 'a_count'); adr.pushi32(30); adr.add()
     adr.pushi32(40); adr.pushi16(0)
     adr.call('draw_rectangle', 5); adr.popz()
+    adr.pushi32(0xFFFFFF)  # c_white: draw_sprite tint is the identity
+    adr.call('draw_set_color', 1); adr.popz()
+    adr.pushi16(0); adr.pushi16(0); adr.pushi32(60); adr.pushi32(120)
+    adr.call('draw_sprite', 4); adr.popz()
     adr.pushref(0xC3, -1, 'a_count'); adr.ret()
     bc.pushi32(1); bc.pop(-1, 'b_count'); bc.pushi16(0); bc.ret()
     bst.pushref(0xC3, -1, 'b_count'); bst.pushi32(5); bst.add()
@@ -800,7 +821,8 @@ def build_scene():
 
     vari_len = 12 + 20 * len(var_specs)
     func_specs = [('draw_set_color', sites['draw_set_color']),
-                  ('draw_rectangle', sites['draw_rectangle'])]
+                  ('draw_rectangle', sites['draw_rectangle']),
+                  ('draw_sprite', sites['draw_sprite'])]
     func_len = 4 + 12 * len(func_specs) + 4
     objt_abs = code_abs + len(code_body) + 8 + vari_len + 8 + func_len + 8
 
@@ -841,12 +863,43 @@ def build_scene():
             # word; 0xFFFFFFFF mirrors the checked archive, not a requirement
             cur += 40
 
-    strg_abs = room_abs + len(room) + 8
+    # ---- SPRT/TPAG/TXTR: one sprite on one synthetic PNG page ----
+    # Documented layouts (docs/format.md): sprite record with origin and
+    # a TPAG pointer list; 11-u16 TPAG item; TXTR entry = unknown u32 +
+    # absolute PNG pointer.
+    R = (255, 0, 0, 255); G = (0, 255, 0, 255)
+    B = (0, 0, 255, 255); W = (255, 255, 255, 255); T = (0, 0, 0, 0)
+    rows = [[T, R, R, R, G, G, G, G]] + [[R, R, R, R, G, G, G, G]] * 3 \
+        + [[B, B, B, B, W, W, W, W]] * 4
+    png = png_rgba(rows)
+    sprt_len = 8 + 64
+    tpag_len = 8 + 22
+    txtr_len = 8 + 8 + len(png)
+    sprt_abs = room_abs + len(room) + 8
+    tpag_abs = sprt_abs + sprt_len + 8
+    txtr_abs = tpag_abs + tpag_len + 8
+
+    sprt = bytearray(sprt_len)
+    struct.pack_into('<2I', sprt, 0, 1, sprt_abs + 8)
+    struct.pack_into('<2i', sprt, 8 + 4, 8, 8)       # width, height
+    struct.pack_into('<2i', sprt, 8 + 48, 1, 2)      # origin (1, 2)
+    struct.pack_into('<iI', sprt, 8 + 56, 1, tpag_abs + 8)
+
+    tpag = bytearray(tpag_len)
+    struct.pack_into('<2I', tpag, 0, 1, tpag_abs + 8)
+    struct.pack_into('<11H', tpag, 8, 0, 0, 8, 8, 0, 0, 0, 0, 8, 8, 0)
+
+    txtr = bytearray(txtr_len)
+    struct.pack_into('<2I', txtr, 0, 1, txtr_abs + 8)
+    struct.pack_into('<2I', txtr, 8, 0, txtr_abs + 16)
+    txtr[16:] = png
+
+    strg_abs = txtr_abs + txtr_len + 8
 
     all_names = list(dict.fromkeys(names + [v[0] for v in var_specs]
                                    + [b[0] for b in bindings]
                                    + [f[0] for f in func_specs]
-                                   + ['room0', 'room1']))
+                                   + ['spr_test', 'room0', 'room1']))
     strg_body = bytearray(struct.pack('<I', len(all_names)))
     strg_body += b'\0' * (4 * len(all_names))
     chars = strg_abs + 4 + 4 * len(all_names)
@@ -861,6 +914,7 @@ def build_scene():
     for i, b in enumerate(builders):
         rec = code_hdr + 20 * i
         struct.pack_into('<I', code_body, rec, name_ptr[names[i]])
+    struct.pack_into('<I', sprt, 8, name_ptr['spr_test'])
 
     # patch OBJT absolute pointers now that objt_abs is known
     for i, (objname, codes) in enumerate(bindings):
@@ -903,6 +957,9 @@ def build_scene():
                  + chunk(b'FUNC', func_body)
                  + chunk(b'OBJT', bytes(objt))
                  + chunk(b'ROOM', bytes(room))
+                 + chunk(b'SPRT', bytes(sprt))
+                 + chunk(b'TPAG', bytes(tpag))
+                 + chunk(b'TXTR', bytes(txtr))
                  + chunk(b'STRG', bytes(strg_body)))
 
 
