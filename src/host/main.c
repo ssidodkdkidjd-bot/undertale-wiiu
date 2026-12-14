@@ -250,6 +250,7 @@ static int cmd_scene(DwFile *dw, const char *count, int room_mode,
                    o->create_code, o->step_code, o->draw_code,
                    (long long)o->draw_status);
     }
+    printf("  draw commands (last frame): %u\n", sr.draw_cmd_count);
     return 0;
 }
 
