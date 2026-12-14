@@ -234,7 +234,16 @@ static int vm_walk_chain(Vm *vm, uint32_t first, uint32_t occurrences,
     return 0;
 }
 
+static int vm_check_code_version(Vm *vm) {
+    if (!vm->dw->code_count)
+        return vm_fail(vm, "no supported CODE entries available", 0);
+    if (vm->dw->code_version != 15)
+        return vm_fail(vm, "VM accepts bytecode v15 only", 0);
+    return 0;
+}
+
 int vm_link(Vm *vm) {
+    if (vm_check_code_version(vm)) return -1;
     DwFile *dw = vm->dw;
     /* functions first: script names resolve to CODE entries */
     for (uint32_t i = 0;; i++) {
@@ -674,6 +683,7 @@ out:
 
 int vm_call_script(Vm *vm, const char *name, const VmVal *args, int argc,
                    VmVal *ret) {
+    if (vm_check_code_version(vm)) return -1;
     int fid = -1;
     for (int i = 0; i < vm->nfuncs; i++)
         if (strcmp(vm->funcs[i].name, name) == 0) { fid = i; break; }
