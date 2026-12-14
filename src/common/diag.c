@@ -1,0 +1,200 @@
+#include "diag.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "datawin.h"
+#include "gmlvm.h"
+#include "scene.h"
+
+static void diag_line(DiagReport *r, const char *fmt, ...) {
+    if (r->nlines >= DIAG_MAX_LINES)
+        return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(r->lines[r->nlines], DIAG_LINE_MAX, fmt, ap);
+    va_end(ap);
+    r->nlines++;
+}
+
+/* VM error strings are our own; only a few embed a script or function
+   name, which is game content. Replace every quoted span with a fixed
+   placeholder so a diagnostic line never carries one. */
+static void diag_sanitize(char *dst, size_t n, const char *src) {
+    size_t j = 0;
+    for (size_t i = 0; src[i] && j + 1 < n;) {
+        if (src[i] == '\'') {
+            const char *end = strchr(src + i + 1, '\'');
+            j += snprintf(dst + j, n - j, "[name withheld]");
+            i = end ? (size_t)(end - src) : strlen(src) - 1;
+            i++;
+        } else {
+            dst[j++] = src[i++];
+        }
+    }
+    dst[j] = 0;
+}
+
+static void diag_stop(DiagReport *r, int stage, const char *fmt, ...) {
+    char body[DIAG_LINE_MAX];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(body, sizeof body, fmt, ap);
+    va_end(ap);
+    r->stop_stage = stage;
+    diag_line(r, "STOPPED at stage %d: %s", stage, body);
+}
+
+static void diag_vm_stop(DiagReport *r, Vm *vm, int stage, const char *what,
+                         uint32_t a, int32_t b) {
+    char eb[160], san[160];
+    vm_get_error(vm, eb, sizeof eb);
+    diag_sanitize(san, sizeof san, eb);
+    diag_stop(r, stage, "%s %u (object %d) failed: %s", what, a, (int)b, san);
+}
+
+int diag_run(const void *data, size_t size, DiagReport *out) {
+    memset(out, 0, sizeof *out);
+    out->stop_stage = -1;
+
+    DwFile dw;
+    memset(&dw, 0, sizeof dw); /* absent chunks read as zero counts */
+    if (dw_open(&dw, data, size)) {
+        diag_stop(out, 0, "open: not a readable WAD14/15/16 archive");
+        return 0;
+    }
+    diag_line(out, "open: bytecode v%d, %u code entries, %u objects, %u rooms",
+              dw.code_version, dw.code_count, dw.objt_count, dw.room_count);
+
+    Vm *vm = vm_create(&dw);
+    if (!vm) {
+        diag_stop(out, 1, "link: could not create the VM");
+        return 0;
+    }
+    /* Resolve the same draw builtins a scene run provides, into a small
+       throwaway sink: a Draw event calling them is not unsupported. */
+    SceneDrawCmd cmds[8];
+    uint32_t cmd_count = 0, cmd_dropped = 0;
+    SceneDrawSink sink = { cmds, 8, &cmd_count, &cmd_dropped, 0 };
+    if (scene_register_draw_builtins(vm, &sink)) {
+        diag_stop(out, 1, "link: could not register draw builtins");
+        goto done;
+    }
+    if (vm_link(vm)) {
+        diag_vm_stop(out, vm, 1, "reference chain", 0, -1);
+        goto done;
+    }
+    diag_line(out, "link: %s",
+              dw.vari_count || dw.func_count
+                  ? "reference tables linked"
+                  : "no reference tables (reference-free subset only)");
+
+    int ri = dw_startup_room(&dw);
+    if (ri < 0) {
+        diag_stop(out, 2, "room: no startup room in the GEN8 order list");
+        goto done;
+    }
+    DwRoomDef room;
+    if (dw_room_def(&dw, (uint32_t)ri, &room)) {
+        diag_stop(out, 2, "room: startup room %d is not readable", ri);
+        goto done;
+    }
+    uint32_t n = dw_room_instance_count(&dw, &room);
+    diag_line(out, "room: startup room %d with %u instances%s", ri, n,
+              n > DIAG_MAX_INSTANCES ? " (capped)" : "");
+    if (!n) {
+        diag_stop(out, 3, "placements: startup room has no instances");
+        goto done;
+    }
+    if (n > DIAG_MAX_INSTANCES)
+        n = DIAG_MAX_INSTANCES;
+
+    int32_t objects[DIAG_MAX_INSTANCES];
+    int32_t creates[DIAG_MAX_INSTANCES];
+    int32_t ccs[DIAG_MAX_INSTANCES];
+    for (uint32_t i = 0; i < n; i++) {
+        DwInstance inst;
+        if (dw_room_instance(&dw, &room, i, &inst)) {
+            diag_stop(out, 3, "placements: instance %u is not readable", i);
+            goto done;
+        }
+        if (inst.object_id < 0 || inst.object_id >= (int32_t)dw.objt_count) {
+            diag_stop(out, 3, "placements: instance %u has object index %d",
+                      i, inst.object_id);
+            goto done;
+        }
+        for (uint32_t j = 0; j < i; j++)
+            if (objects[j] == inst.object_id) {
+                diag_stop(out, 3, "placements: instances %u and %u share an "
+                          "object; the current one-instance-per-object model "
+                          "stops here", j, i);
+                goto done;
+            }
+        objects[i] = inst.object_id;
+        DwObjDef obj;
+        if (dw_objt_def(&dw, (uint32_t)inst.object_id, &obj)) {
+            diag_stop(out, 3, "placements: object %d is not readable",
+                      inst.object_id);
+            goto done;
+        }
+        creates[i] = dw_objt_event_code(&dw, &obj, SCENE_EVENT_CREATE);
+        ccs[i] = inst.creation_code_id;
+        if (ccs[i] >= (int32_t)dw.code_count) {
+            diag_stop(out, 3, "placements: instance %u has a bad creation "
+                      "code index", i);
+            goto done;
+        }
+    }
+    diag_line(out, "placements: %u instances, all objects unique", n);
+
+    /* per-call error state is reset inside vm_call_code (PR #7 fix) */
+    for (uint32_t i = 0; i < n; i++) {
+        VmVal ret = vm_int(0);
+        if (creates[i] >= 0
+            && vm_call_code(vm, creates[i], NULL, 0, &ret)) {
+            diag_vm_stop(out, vm, 4, "create: instance", i, objects[i]);
+            goto done;
+        }
+        if (ccs[i] >= 0
+            && vm_call_code(vm, ccs[i], NULL, 0, &ret)) {
+            diag_vm_stop(out, vm, 4, "creation code: instance", i, objects[i]);
+            goto done;
+        }
+    }
+    diag_line(out, "create: %u instances created", n);
+
+    for (uint32_t f = 0; f < DIAG_FRAMES; f++) {
+        for (uint32_t i = 0; i < n; i++) {
+            DwObjDef obj;
+            if (dw_objt_def(&dw, (uint32_t)objects[i], &obj)) {
+                diag_stop(out, 5, "frames: object %d unreadable", objects[i]);
+                goto done;
+            }
+            int32_t seq[6] = {
+                dw_objt_event_code_subtype(&dw, &obj, SCENE_EVENT_STEP, 1),
+                dw_objt_event_code_subtype(&dw, &obj, SCENE_EVENT_STEP, 0),
+                dw_objt_event_code_subtype(&dw, &obj, SCENE_EVENT_STEP, 2),
+                dw_objt_event_code_subtype(&dw, &obj, SCENE_EVENT_DRAW, 72),
+                dw_objt_event_code_subtype(&dw, &obj, SCENE_EVENT_DRAW, 0),
+                dw_objt_event_code_subtype(&dw, &obj, SCENE_EVENT_DRAW, 73),
+            };
+            for (int k = 0; k < 6; k++) {
+                if (seq[k] < 0)
+                    continue;
+                VmVal ret = vm_int(0);
+                if (vm_call_code(vm, seq[k], NULL, 0, &ret)) {
+                    diag_vm_stop(out, vm, 5, "frames: frame", f, objects[i]);
+                    goto done;
+                }
+            }
+        }
+    }
+    diag_line(out, "frames: %d frames dispatched for %u instances",
+              DIAG_FRAMES, n);
+    diag_line(out, "diagnostic completed: no unsupported startup operation "
+              "in the first %d frames", DIAG_FRAMES);
+done:
+    vm_destroy(vm);
+    return 0;
+}
