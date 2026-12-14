@@ -49,7 +49,7 @@ typedef struct {
     uint32_t strg_offsets_off;  /* absolute offset of the offsets array */
 
     /* CODE */
-    int code_version;           /* 14 or 15, from GEN8; 0 if unsupported or unavailable */
+    int code_version;           /* 14, 15, or 16 from GEN8; 0 if unsupported or unavailable */
     uint32_t code_count;
     uint32_t code_list_off;     /* absolute offset of pointer array */
 
@@ -69,12 +69,12 @@ const char *dw_str(const DwFile *dw, uint32_t str_ptr);
 uint32_t dw_str_index(const DwFile *dw, uint32_t index);
 uint32_t dw_str_len(const DwFile *dw, uint32_t str_ptr);
 
-/* CODE entries (v14/v15). count comes from dw.code_count. */
+/* CODE entries (v14 through v16). count comes from dw.code_count. */
 int dw_code_entry(const DwFile *dw, uint32_t index, DwCodeEntry *out);
 
 /* VARI definitions. */
 int dw_vari_def(const DwFile *dw, uint32_t index, DwRefDef *out);
-/* FUNC definitions (counted v15 list). */
+/* FUNC definitions (counted v15/v16 list). */
 int dw_func_def(const DwFile *dw, uint32_t index, DwRefDef *out);
 
 #endif
