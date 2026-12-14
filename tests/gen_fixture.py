@@ -417,12 +417,30 @@ def build_startup():
         a.add()
         a.ret()
 
+    def lamp_create(a):
+        a.pushi16(100)
+        a.ret()
+
+    def lamp_step(a):
+        a.pushi16(2)
+        a.pushi16(5)
+        a.mul()
+        a.pushi16(5)
+        a.sub()
+        a.ret()
+
+    def lamp_draw(a):
+        a.pushi16(7)
+        a.ret()
+
     def alt(a):
         a.pushi16(7)
         a.ret()
 
     entries = [
         ('boot_Create', create), ('boot_Step', step), ('boot_Draw', draw),
+        ('lamp_Create', lamp_create), ('lamp_Step', lamp_step),
+        ('lamp_Draw', lamp_draw),
         ('alt_Create', alt), ('alt_Step', alt), ('alt_Draw', alt),
     ]
     blobs = [(name, (lambda a: (fn(a), a.buf)[1])(Asm())) for name, fn in entries]

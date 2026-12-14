@@ -52,16 +52,16 @@ check "v16 comparison branch returns 1" \
 
 python3 tests/gen_fixture.py tests/fixture_startup.win --startup
 
-check "startup: create once, step+draw per frame, 41 frames" \
-    "room 'boot': create=1 step=41 draw=41 counter=42 status=42" \
+check "startup: two objects created, step+draw per object per frame" \
+    "$(printf "room 'boot': create=2 step=82 draw=82\n  object boot: counter=42 status=42\n  object lamp: counter=305 status=7")" \
     "$(./gmlrun startup tests/fixture_startup.win 41)"
 
 check "startup: zero frames runs Create only" \
-    "room 'boot': create=1 step=0 draw=0 counter=1 status=0" \
+    "$(printf "room 'boot': create=2 step=0 draw=0\n  object boot: counter=1 status=0\n  object lamp: counter=100 status=0")" \
     "$(./gmlrun startup tests/fixture_startup.win 0)"
 
 check "startup: changing explicit room order overrides CODE order" \
-    "room 'alt': create=1 step=2 draw=2 counter=21 status=7" \
+    "$(printf "room 'alt': create=1 step=2 draw=2\n  object alt: counter=21 status=7")" \
     "$(./gmlrun startup tests/fixture_startup.win 2 alt)"
 
 for count in -1 nonsense 601; do
