@@ -40,6 +40,10 @@ typedef struct {
         int32_t x, y;
         int64_t status;
     } vis[SCENE_MAX_OBJECTS];
+    /* Draw-API view: the last frame's recorded draw commands from the
+       same run (bounded copy for display). */
+    uint32_t cmd_count;
+    SceneDrawCmd cmds[16];
 } StartupScene;
 
 static void check(const char *desc, int ok) {
@@ -247,6 +251,28 @@ static void run_roomscene_selftest(StartupScene *scene) {
           ok && scene->vis_count == 2
           && scene->vis[0].x == 30 && scene->vis[0].y == 40
           && scene->vis[1].x == 50 && scene->vis[1].y == 60);
+    /* Draw events emit real draw-API commands through the VM's builtin
+       function path; capture the last frame's list for the display. */
+    check("Draw events emitted real draw commands",
+          ok && sr.draw_cmd_count == 4
+          && sr.draw_cmds[0].op == SCENE_DRAW_SET_COLOR
+          && sr.draw_cmds[0].color == 0x32C864
+          && sr.draw_cmds[1].op == SCENE_DRAW_RECT
+          && sr.draw_cmds[2].op == SCENE_DRAW_SET_COLOR
+          && sr.draw_cmds[2].color == 0xC86432
+          && sr.draw_cmds[3].op == SCENE_DRAW_RECT);
+    check("draw rectangle args come from script arithmetic",
+          ok && sr.draw_cmds[1].a[0] == 42 && sr.draw_cmds[1].a[1] == 10
+          && sr.draw_cmds[1].a[2] == 72 && sr.draw_cmds[1].a[3] == 40
+          && sr.draw_cmds[1].a[4] == 0
+          && sr.draw_cmds[3].a[0] == 56 && sr.draw_cmds[3].a[1] == 80
+          && sr.draw_cmds[3].a[2] == 86 && sr.draw_cmds[3].a[3] == 110
+          && sr.draw_cmds[3].a[4] == 0);
+    if (ok) {
+        scene->cmd_count = sr.draw_cmd_count <= 16 ? sr.draw_cmd_count : 16;
+        for (uint32_t i = 0; i < scene->cmd_count; i++)
+            scene->cmds[i] = sr.draw_cmds[i];
+    }
     /* Documented subtype order (Step 1/0/2, Draw 72/0/73) against a
        fixture whose lists store the events shuffled: only subtype-aware
        dispatch reproduces the order-dependent objD counter. */
@@ -266,6 +292,29 @@ static void run_roomscene_selftest(StartupScene *scene) {
           && osr.objects[1].step_calls == 9
           && osr.objects[1].draw_calls == 9
           && osr.objects[1].draw_status == 4629420);
+}
+
+static void draw_cmd_view(const StartupScene *scene, OSScreenID screen) {
+    /* Replay the recorded draw commands. GML color int: red in the low
+       byte (0x00BBGGRR); OSScreen wants RGBX. Filled rects only need the
+       5 documented args. */
+    const uint32_t ox = 600, oy = 300;
+    for (uint32_t i = 0; i < scene->cmd_count; i++) {
+        const SceneDrawCmd *c = &scene->cmds[i];
+        if (c->op != SCENE_DRAW_RECT) continue;
+        uint32_t color = ((c->color & 0xFF) << 24)
+            | (c->color & 0xFF00) << 8
+            | ((c->color >> 16) & 0xFF) << 8 | 0xFF;
+        int64_t x1 = c->a[0], y1 = c->a[1], x2 = c->a[2], y2 = c->a[3];
+        int outline = c->a[4] != 0;
+        for (int64_t y = y1; y <= y2; y++)
+            for (int64_t x = x1; x <= x2; x++) {
+                if (outline && y != y1 && y != y2 && x != x1 && x != x2)
+                    continue;
+                OSScreenPutPixelEx(screen, (uint32_t)(ox + x),
+                                   (uint32_t)(oy + y), color);
+            }
+    }
 }
 
 static void draw_room_view(const StartupScene *scene, OSScreenID screen) {
@@ -322,6 +371,7 @@ static void show_startup(const StartupScene *scene) {
                                 ? "Scene (OBJT-bound): PASS" : "Scene (OBJT-bound): FAIL");
             OSScreenPutFontEx(screen, 2, 20, "No game files loaded");
             draw_room_view(scene, screen);
+            draw_cmd_view(scene, screen);
             DCFlushRange(buffers[i], sizes[i]);
             OSScreenFlipBuffersEx(screen);
         }
