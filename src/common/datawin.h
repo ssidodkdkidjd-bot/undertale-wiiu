@@ -61,6 +61,10 @@ typedef struct {
     uint32_t func_content_off;
     uint32_t codelocals_count;  /* documented debugger metadata after FUNC */
     uint32_t codelocals_off;    /* absolute offset of the CodeLocals count */
+
+    /* OBJT */
+    uint32_t objt_count;
+    uint32_t objt_list_off;
 } DwFile;
 
 int dw_open(DwFile *dw, const void *data, size_t size);
@@ -76,6 +80,18 @@ uint32_t dw_str_len(const DwFile *dw, uint32_t str_ptr);
 /* CODE entries (v14 through v16). count comes from dw.code_count. */
 int dw_code_entry(const DwFile *dw, uint32_t index, DwCodeEntry *out);
 
+/* OBJT object record: documented fixed prefix plus the verified events
+   section at offset 80 (docs/format.md). */
+typedef struct {
+    uint32_t name;         /* absolute offset -> STRG chars */
+    int32_t sprite_index;
+    int32_t depth;
+    int32_t parent_id;
+    int32_t texture_mask_id;
+    uint32_t visible, solid, persistent;
+    uint32_t events_off;   /* absolute offset of the 13-list events section */
+} DwObjDef;
+
 /* CodeLocals record bounds: locals_count Index/Name pairs follow the
    record's code-entry name. Parsed for container completeness; execution
    resolves locals through VARI chains instead (see docs/format.md). */
@@ -89,6 +105,13 @@ typedef struct {
 int dw_vari_def(const DwFile *dw, uint32_t index, DwRefDef *out);
 /* CodeLocals records (counted list after the FUNC function records). */
 int dw_codelocals_def(const DwFile *dw, uint32_t index, DwCodeLocals *out);
+
+/* OBJT object records (absolute pointer table). */
+int dw_objt_def(const DwFile *dw, uint32_t index, DwObjDef *out);
+/* CODE entry index bound to the first action of the first event of the
+   given type (Create 0, Step 3, Draw 8), or -1 when absent or invalid. */
+int dw_objt_event_code(const DwFile *dw, const DwObjDef *obj,
+                       uint32_t event_type);
 /* FUNC definitions (counted v15/v16 list). */
 int dw_func_def(const DwFile *dw, uint32_t index, DwRefDef *out);
 
