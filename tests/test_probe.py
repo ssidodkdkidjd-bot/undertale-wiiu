@@ -371,5 +371,41 @@ class RoomMetadataTests(unittest.TestCase):
                         self.assertEqual(proc.stdout, '')
 
 
+class ObjectMetadataTests(unittest.TestCase):
+    def test_reads_explicit_object_index(self):
+        gen8 = bytearray(104)
+        gen8[1] = 16
+        struct.pack_into('<4I', gen8, 44, 1, 0, 0, 1539)
+        start = 8 + 8 + len(gen8) + 8
+        result = {'object_index': 1, 'object_count': 2, 'sprite_index': 3,
+                  'visible': 1, 'solid': 0, 'depth': -2, 'persistent': 0,
+                  'parent_id': -1, 'texture_mask_id': -1}
+        objt = (struct.pack('<3I', 2, start + 12, start + 44)
+                + struct.pack('<8i', 0, 1, 1, 1, 0, 0, -1, -1)
+                + struct.pack('<8i', 0, 3, 1, 0, -2, 0, -1, -1))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'objects.win'
+            for label, body, valid in (
+                ('two objects', objt, True),
+                ('short record', objt[:-1], False),
+                ('table too large', struct.pack('<I', 99) + objt[4:], False),
+                ('record inside table', objt[:8] + struct.pack('<I', start) + objt[12:], False),
+                ('flag out of range', objt[:52] + struct.pack('<i', 2) + objt[56:], False),
+            ):
+                with self.subTest(case=label):
+                    raw = archive(chunk(b'GEN8', gen8), chunk(b'OBJT', body))
+                    path.write_bytes(raw)
+                    proc = subprocess.run([sys.executable, str(PROBE), str(path),
+                                           '--object-index', '1'], capture_output=True,
+                                          text=True, timeout=5)
+                    self.assertEqual(path.read_bytes(), raw)
+                    if valid:
+                        self.assertEqual(proc.returncode, 0, proc.stderr)
+                        self.assertEqual(json.loads(proc.stdout), result)
+                    else:
+                        self.assertEqual(proc.returncode, 1, proc.stderr)
+                        self.assertEqual(proc.stdout, '')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
