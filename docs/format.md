@@ -1,10 +1,12 @@
 # GameMaker data file format: working notes
 
-These notes describe the prototype and its synthetic test format. Only FORM and the basic GEN8 metadata offsets were cross-checked against multiple references. CODE, VARI, FUNC, string operands and VM semantics are provisional, and the fixtures only prove that the writer and parser agree. The retail bytecode version and compatibility have not been checked. Public format references:
+These notes describe the prototype and its synthetic test format. FORM, the GEN8 version selector, and the signed v15 CODE offset were cross-checked against public references. VARI, FUNC, string operands and VM semantics are provisional. Synthetic fixtures do not verify compatibility with a shipped game. The retail bytecode version and compatibility have not been checked. Public format references:
 
 - libgm spec notes, https://docs.rs/libgm/latest/libgm/_spec/index.html
 - "Game Maker Language decompilation (corrected)", https://pcy.ulyssis.be/undertale/decompilation-corrected
 - "Game Maker Studio unpacking (corrected)", https://tomat.dev/undertale/unpacking-corrected
+- [GEN8 field offsets](https://reverseengineering.wiki/index.php/Fact:GameMaker_data_file/struct/GEN8_chunk_header_fields) and [CODE entry layout](https://reverseengineering.wiki/index.php/Fact:GameMaker_data_file/struct/CODE_entry_for_bytecode_15_and_later)
+- [GameMaker 0x0F bytecode changes](https://gist.github.com/PoroCYon/45f947d576f715de3a4d)
 - panzi's fileformat.md (hex-editor analysis), https://github.com/panzi/cook-serve-hoomans/blob/master/fileformat.md
 
 Clean-room rule for this project: these are format specifications. We do not read or
@@ -43,9 +45,11 @@ bytes before the pointer.
 
 ## GEN8 (bytecode 14/15)
 
-u32-prefixed fields, in order (offsets relative to chunk content start):
+Fields, in order (offsets relative to chunk content start):
 
-    0   u8 debug_flag + u24 pad       (stored as one u32; 0 in practice)
+    0   u8 debugger flag
+    1   u8 bytecode version
+    2   u16 padding
     4   u32 -> file name (string)
     8   u32 -> config (string)
     12  u32 last object id
@@ -67,9 +71,9 @@ u32-prefixed fields, in order (offsets relative to chunk content start):
     ... later fields (active targets, steam app id, numbers) vary by version;
         parse defensively against the chunk size.
 
-The GEN8 metadata includes a bytecode-version field in documented layouts. The current fixture and parser instead use a provisional CODE layout probe, which is unreliable for real files. Do not treat it as version detection.
+The reader selects the CODE layout from GEN8 payload byte 1. The synthetic fixture declares version 15. The local metadata probe reports the field without trying to execute code.
 
-## CODE (prototype fixture layout)
+## CODE entry layout
 
 Pointer list of code entries.
 
@@ -80,11 +84,11 @@ Bytecode 15 entry (20 bytes):
     0   u32 -> name (string)
     4   u32 length                  # bytecode size in bytes
     8   u16 locals_count
-    10  u16 arguments_count
+    10  u16 arguments_count         # mask off the high flag bit
     12  i32 bytecode_rel_offset     # absolute address of THIS field + value = bytecode start
-    16  u32 bytecode_offset         # absolute offset of bytecode (redundant twin)
+    16  u32 offset field           # not a file pointer to the bytecode
 
-The bytecode follows the entry table, inside the CODE chunk.
+The bytecode may precede the record. The signed displacement is relative to the address of the displacement field itself, and instructions must lie in CODE. The reader handles v14/v15 record layouts only; the VM is a provisional v15 subset.
 
 ## VARI / FUNC (prototype fixture layout)
 
