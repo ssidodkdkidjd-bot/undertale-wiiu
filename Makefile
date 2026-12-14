@@ -11,6 +11,7 @@ test: gmlrun
 	sh tests/run_tests.sh
 	python3 tests/test_probe.py
 	python3 tests/test_check_layout.py
+	python3 tests/test_room_layout.py
 
 clean:
 	rm -f gmlrun tests/fixture.win
