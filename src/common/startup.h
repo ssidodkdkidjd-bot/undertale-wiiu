@@ -13,6 +13,8 @@
 
 #include "gmlvm.h"
 
+#define STARTUP_MAX_FRAMES 600
+
 typedef struct {
     const char *name;
     const char *create;
