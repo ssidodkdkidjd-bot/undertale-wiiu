@@ -187,3 +187,14 @@ legally-owned copy, or from more spec reading):
 - The documented "magic array pop" pattern (block1 06 00 5F 45).
 - pushenv/popenv semantics with instance targets (we keep an env stack; the
   offset operand's use is deferred until room/instance execution exists).
+
+## Synthetic Create/Step/Draw startup harness (src/common/startup.c)
+
+Our own event-loop contract for testing, not a GameMaker ROOM loader. The
+caller supplies the startup room order explicitly in a StartupPlan; nothing
+reads GEN8 room order or ROOM chunks, because the v16 GEN8 room-order field
+(the old PaddingNumbers claim) is not verified. Each harness room maps to
+three reference-free v16 code entries: create returns the initial frame
+counter, step returns the per-frame counter delta, draw returns a frame
+status value. tests/gen_fixture.py --startup builds the matching synthetic
+fixture with an unlisted 'alt' room that must never run.
