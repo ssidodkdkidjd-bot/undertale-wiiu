@@ -8,20 +8,26 @@ set(CMAKE_C_STANDARD 99)
 
 # Embed the synthetic fixture (built by tests/gen_fixture.py) as bytes.
 find_program(PYTHON3 python3 REQUIRED)
-set(FIXTURE_WIN ${CMAKE_BINARY_DIR}/fixture.win)
-set(FIXTURE_H ${CMAKE_BINARY_DIR}/fixture_bin.h)
-add_custom_command(
-    OUTPUT ${FIXTURE_H}
-    COMMAND ${PYTHON3} ${CMAKE_SOURCE_DIR}/../../tests/gen_fixture.py ${FIXTURE_WIN}
-    COMMAND ${PYTHON3} ${CMAKE_SOURCE_DIR}/bin2h.py ${FIXTURE_WIN} ${FIXTURE_H} fixture_win
-    DEPENDS ${CMAKE_SOURCE_DIR}/../../tests/gen_fixture.py ${CMAKE_SOURCE_DIR}/bin2h.py
-    COMMENT "generating embedded fixture")
+function(embed_fixture name)
+    set(out_win "${CMAKE_CURRENT_BINARY_DIR}/${name}.win")
+    set(out_h "${CMAKE_CURRENT_BINARY_DIR}/${name}_bin.h")
+    add_custom_command(
+        OUTPUT "${out_h}"
+        COMMAND "${PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/gen_fixture.py" "${out_win}" ${ARGN}
+        COMMAND "${PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/bin2h.py" "${out_win}" "${out_h}" "${name}_win"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/gen_fixture.py" "${CMAKE_CURRENT_SOURCE_DIR}/bin2h.py"
+        COMMENT "Generating embedded ${name}"
+        VERBATIM)
+endfunction()
+embed_fixture(fixture)
+embed_fixture(fixture_v16 --v16)
 
 add_executable(gmlrunner
     main.c
     ${CMAKE_SOURCE_DIR}/../common/datawin.c
     ${CMAKE_SOURCE_DIR}/../common/gmlvm.c
-    ${FIXTURE_H})
+    ${CMAKE_CURRENT_BINARY_DIR}/fixture_bin.h
+    ${CMAKE_CURRENT_BINARY_DIR}/fixture_v16_bin.h)
 target_include_directories(gmlrunner PRIVATE ${CMAKE_BINARY_DIR})
 target_link_libraries(gmlrunner wut m)
 
