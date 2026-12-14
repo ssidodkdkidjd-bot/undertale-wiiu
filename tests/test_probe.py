@@ -131,7 +131,7 @@ class CodeLayoutTests(unittest.TestCase):
         self.assertIn('[0] test len=4', inspected)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, '')
-        self.assertIn('VM accepts bytecode v15 only', result.stderr)
+        self.assertIn('VM accepts v15 or reference-free v16 only', result.stderr)
 
 
 class StringLiteralTests(unittest.TestCase):
@@ -279,16 +279,18 @@ class StackFrameTests(unittest.TestCase):
 
 
 class InstructionBoundaryTests(unittest.TestCase):
-    def run_code(self, *words):
+    def run_code(self, *words, version=15, definitions=False):
         gen8 = bytearray(104)
-        gen8[1] = 15
+        gen8[1] = version
         entry = 136
         name = entry + 20 + 4 * len(words) + 8 + 4
         code = (struct.pack('<2I', 1, entry)
                 + struct.pack('<IIHHiI', name, 4 * len(words), 0, 0, 8, 0)
                 + struct.pack(f'<{len(words)}I', *words))
         raw = archive(chunk(b'GEN8', gen8), chunk(b'CODE', code),
-                      chunk(b'STRG', b'\0' * 4 + b'entry\0'))
+                      chunk(b'STRG', b'\0' * 4 + b'entry\0'),
+                      *([chunk(b'FUNC', struct.pack('<4I', 1, name, 0, 0))]
+                        if definitions else []))
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'boundary.win'
             path.write_bytes(raw)
@@ -311,6 +313,24 @@ class InstructionBoundaryTests(unittest.TestCase):
                                0x840F0007, 0x9C020000)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), '= 7')
+
+
+    def test_v16_reference_free_conditional_branch_and_arithmetic(self):
+        result = self.run_code(0x840F0001, 0xB7000002, 0x9D000000,
+                               0x840F0014, 0x840F0016, 0x0C220000,
+                               0x9C020000, version=16)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), '= 42')
+
+    def test_v16_does_not_run_linked_code(self):
+        for result, message in [
+            (self.run_code(0x9D000000, version=16, definitions=True),
+             'v16 reference tables are not supported for execution'),
+            (self.run_code(0xD9000000, 0, 0x9D000000, version=16),
+             'instruction outside the reference-free v16 subset'),
+        ]:
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(message, result.stderr)
 
 
 if __name__ == '__main__':
