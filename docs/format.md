@@ -353,9 +353,12 @@ names are game content, so error text passes through a filter that
 replaces quoted spans with [name withheld]; lines otherwise carry only
 stage names, counts and offsets. The host CLI exposes it as
 `gmlrun diagnose <file>`; the Aroma app runs it only when the user has
-placed an archive at SD:/wiiu/apps/gmlrunner/diagnostic.win and shows
-the same lines (truncated to the console width; the log keeps them
-whole). Nothing is uploaded: the report stays on the local screen and
+placed an archive at SD:/wiiu/apps/gmlrunner/diagnostic.win (read whole
+into memory; files past 256 MB are refused with a message) and shows
+the same lines, wrapped so the full reason is readable on screen; the
+log keeps them whole. The app reads only that file: it writes nothing
+to SD or NAND and touches no saves. Nothing is uploaded: the report
+stays on the local screen and
 log. Verified against synthetic archives: a supported one completes 60
 frames, one whose Create calls an unimplemented function stops at the
 create stage with the name withheld, and one without a startup room
