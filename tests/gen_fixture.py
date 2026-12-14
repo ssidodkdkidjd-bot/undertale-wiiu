@@ -646,8 +646,8 @@ def build_scene():
             self.buf += bytes((2 | 5 << 4, inst & 0xFF, (inst >> 8) & 0xFF, 0x45))
             self.buf += bytes((0, 0, 0, rtype))
 
-    builders = [A16(i) for i in range(6)]
-    ac, ast, adr, bc, bst, bdr = builders
+    builders = [A16(i) for i in range(7)]
+    ac, ast, adr, bc, bst, bdr, cc = builders
     ac.pushi32(1); ac.pop(-1, 'a_count'); ac.pushi16(0); ac.ret()
     ast.pushref(0xC3, -1, 'a_count'); ast.pushi32(1); ast.add()
     ast.pop(-1, 'a_count'); ast.pushi16(0); ast.ret()
@@ -656,14 +656,18 @@ def build_scene():
     bst.pushref(0xC3, -1, 'b_count'); bst.pushi32(5); bst.add()
     bst.pop(-1, 'b_count'); bst.pushi16(0); bst.ret()
     bdr.pushref(0xC3, -1, 'b_count'); bdr.ret()
+    cc.pushi32(1); cc.pop(-5, 'g_cc'); cc.pushi16(0); cc.ret()
 
     names = ['objA_Create', 'objA_Step', 'objA_Draw',
-             'objB_Create', 'objB_Step', 'objB_Draw']
+             'objB_Create', 'objB_Step', 'objB_Draw', 'gml_RoomCC_test']
     var_specs = [('a_count', -1, 0, sites['a_count']),
-                 ('b_count', -1, 1, sites['b_count'])]
+                 ('b_count', -1, 1, sites['b_count']),
+                 ('g_cc', -5, 2, sites['g_cc'])]
 
-    gen8 = bytearray(104)
+    # documented GEN8 tail: NumberCount + Numbers = the room order list
+    gen8 = bytearray(128)
     gen8[1] = 16
+    gen8 += struct.pack('<2I', 2, 1) + struct.pack('<I', 0)  # order: [1, 0]
 
     # ---- OBJT with verified events sections ----
     bindings = [('objA', (0, 1, 2)), ('objB', (3, 4, 5)), ('objC', None)]
@@ -725,10 +729,48 @@ def build_scene():
     vari_len = 12 + 20 * len(var_specs)
     func_len = 8
     objt_abs = code_abs + len(code_body) + 8 + vari_len + 8 + func_len + 8
-    strg_abs = objt_abs + len(objt) + 8
+
+    # ---- ROOM: pointer-table GameObjects (documented), v16 40-byte
+    # records with the extra word appended (explicit fixture assumption) ----
+    room_abs = objt_abs + len(objt) + 8
+    instances = [  # room -> [(x, y, object_id, instance_id, creation_code)]
+        [(10, 20, 2, 100000, -1)],
+        [(30, 40, 0, 100001, -1), (50, 60, 1, 100002, 6)],
+    ]
+    room_hdr = 4 + 4 * len(instances)
+    room_rec = 84
+    lists_rel = room_hdr + room_rec * len(instances)
+    room = bytearray(lists_rel + sum(4 + 4 * len(v) + 40 * len(v)
+                                     for v in instances))
+    struct.pack_into('<I', room, 0, len(instances))
+    cur = lists_rel
+    room_names = ['room0', 'room1']
+    for i, insts in enumerate(instances):
+        rec = room_hdr + room_rec * i
+        struct.pack_into('<I', room, 4 + 4 * i, room_abs + rec)
+        struct.pack_into('<3I', room, rec + 8, 640, 480, 30)
+        struct.pack_into('<I', room, rec + 48, room_abs + cur)
+        struct.pack_into('<I', room, cur, len(insts))
+        cur += 4
+        records_base = cur + 4 * len(insts)
+        for j, (x, y, oid, iid, ccid) in enumerate(insts):
+            struct.pack_into('<I', room, cur, room_abs + records_base + 40 * j)
+            cur += 4
+        for j, (x, y, oid, iid, ccid) in enumerate(insts):
+            struct.pack_into('<3i', room, cur, x, y, oid)
+            struct.pack_into('<2I', room, cur + 12, iid, 0)
+            struct.pack_into('<i', room, cur + 16, ccid)
+            struct.pack_into('<2f', room, cur + 20, 1.0, 1.0)
+            struct.pack_into('<I', room, cur + 28, 0xFFFFFFFF)
+            struct.pack_into('<f', room, cur + 32, 0.0)
+            struct.pack_into('<I', room, cur + 36, 0)  # v16 extra word
+            cur += 40
+
+    strg_abs = room_abs + len(room) + 8
 
     all_names = list(dict.fromkeys(names + [v[0] for v in var_specs]
-                                   + [b[0] for b in bindings]))
+                                   + [b[0] for b in bindings]
+                                   + ['room0', 'room1']))
     strg_body = bytearray(struct.pack('<I', len(all_names)))
     strg_body += b'\0' * (4 * len(all_names))
     chars = strg_abs + 4 + 4 * len(all_names)
@@ -749,6 +791,10 @@ def build_scene():
         rec_rel = recs_abs_rel + i * rec_stride
         struct.pack_into('<I', objt, 4 + 4 * i, objt_abs + rec_rel)
         struct.pack_into('<I', objt, rec_rel, name_ptr[objname])
+    for i in range(len(instances)):
+        rec = room_hdr + room_rec * i
+        struct.pack_into('<I', room, rec, name_ptr[room_names[i]])
+        struct.pack_into('<I', room, rec + 4, name_ptr[room_names[i]])
     for at, target in ptr_fixups:
         struct.pack_into('<I', objt, at, objt_abs + target)
 
@@ -770,6 +816,7 @@ def build_scene():
                  + chunk(b'VARI', bytes(vari_body))
                  + chunk(b'FUNC', func_body)
                  + chunk(b'OBJT', bytes(objt))
+                 + chunk(b'ROOM', bytes(room))
                  + chunk(b'STRG', bytes(strg_body)))
 
 
