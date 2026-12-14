@@ -25,6 +25,7 @@ typedef struct {
     uint32_t addr;   /* absolute address of the reference block (block 2) */
     int kind;        /* SITE_VAR / SITE_FUNC */
     int id;          /* var id or function id */
+    int aux;         /* nonzero: reference type not supported at runtime */
 } VmSite;
 
 typedef struct {
@@ -66,6 +67,8 @@ struct Vm {
 
     uint32_t budget;
     char error[160];
+    int linked_done; /* vm_link completed (idempotent) */
+    int v16_linked;  /* v16 reference tables linked with the verified model */
 
     int depth_guard;
 
@@ -199,12 +202,13 @@ int vm_register_builtin(Vm *vm, const char *name, int min_args,
     return vm_add_func(vm, name, min_args, fn, ctx, -1) < 0 ? -1 : 0;
 }
 
-static int vm_add_site(Vm *vm, uint32_t addr, int kind, int id) {
+static int vm_add_site(Vm *vm, uint32_t addr, int kind, int id, int aux) {
     if (vm->nsites >= VM_SITES_MAX) return -1;
     VmSite *s = &vm->sites[vm->nsites++];
     s->addr = addr;
     s->kind = kind;
     s->id = id;
+    s->aux = aux;
     return 0;
 }
 
@@ -225,7 +229,7 @@ static int vm_walk_chain(Vm *vm, uint32_t first, uint32_t occurrences,
     while (a && left--) {
         if (!bk_in(&vm->dw->file, a, 4))
             return vm_fail(vm, "reference chain out of bounds", a);
-        if (vm_add_site(vm, a, kind, id))
+        if (vm_add_site(vm, a, kind, id, 0))
             return vm_fail(vm, "too many reference sites", a);
         int32_t next = bk_i24(&vm->dw->file, a + 1);
         if (!next)
@@ -238,20 +242,107 @@ static int vm_walk_chain(Vm *vm, uint32_t first, uint32_t occurrences,
 static int vm_check_code_version(Vm *vm) {
     if (!vm->dw->code_count)
         return vm_fail(vm, "no supported CODE entries available", 0);
-    if (vm->dw->code_version == 16) {
-        if (vm->dw->vari_count || vm->dw->func_count)
-            return vm_fail(vm, "v16 reference tables are not supported for execution", 0);
-        return 0;
-    }
+    if (vm->dw->code_version == 16)
+        return 0; /* tables linked by vm_link; per-entry subset enforced */
     if (vm->dw->code_version != 15)
-        return vm_fail(vm, "VM accepts v15 or reference-free v16 only", 0);
+        return vm_fail(vm, "VM accepts v15 or v16 only", 0);
+    return 0;
+}
+
+/* Walk one v16 reference chain with the verified encoding: FirstAddress
+   points at the instruction start; block 2 is [next-occurrence offset as
+   signed i24 in BYTES from the current instruction's start][type byte];
+   exactly `occurrences` sites are visited and the final next value is
+   stale and ignored. Sites are registered at block 2 (a + 4), where exec
+   looks them up. */
+static int vm_walk_chain16(Vm *vm, uint32_t first, uint32_t occurrences,
+                           int kind, int id) {
+    const Buf *b = &vm->dw->file;
+    uint32_t a = first;
+    for (uint32_t step = 0; step < occurrences; step++) {
+        if (!bk_in(b, a, 8) || a % 4u)
+            return vm_fail(vm, "v16 reference chain out of bounds", a);
+        uint32_t op = bk_u32(b, a) >> 24;
+        int op_ok = (kind == SITE_FUNC)
+            ? op == 0xD9
+            : (op == 0x45 || (op >= 0xC0 && op <= 0xC3));
+        if (!op_ok)
+            return vm_fail(vm, "v16 reference site opcode mismatch", a);
+        uint32_t block2 = bk_u32(b, a + 4);
+        uint32_t rtype = block2 >> 24;
+        int aux = (kind == SITE_FUNC) ? (rtype != 0) : (rtype != 0xA0);
+        if (vm_add_site(vm, a + 4, kind, id, aux))
+            return vm_fail(vm, "too many reference sites", a);
+        if (step + 1 == occurrences)
+            break; /* the final link is stale: never follow it */
+        int32_t next = (int32_t)(block2 & 0xFFFFFFu);
+        if (next & 0x800000) next -= 0x1000000;
+        if (!next)
+            return vm_fail(vm, "v16 reference chain ended early", a);
+        int64_t na = (int64_t)a + next; /* signed: may link backwards */
+        if (na < 0 || na >= (int64_t)b->size)
+            return vm_fail(vm, "v16 reference chain out of bounds", a);
+        a = (uint32_t)na;
+    }
     return 0;
 }
 
 int vm_link(Vm *vm) {
+    if (vm->linked_done) return 0;
     if (vm_check_code_version(vm)) return -1;
     DwFile *dw = vm->dw;
-    if (dw->code_version == 16) return 0; /* never enter the v15 linker */
+    if (dw->code_version == 16) {
+        if (!dw->vari_count && !dw->func_count) {
+            vm->linked_done = 1; /* stays on the reference-free subset */
+            return 0;
+        }
+        for (uint32_t i = 0;; i++) {
+            DwRefDef rd;
+            if (dw_func_def(dw, i, &rd))
+                break;
+            const char *fname = dw_str(dw, rd.name);
+            if (!fname)
+                return vm_fail(vm, "bad v16 FUNC name", i);
+            int32_t code_index = -1;
+            for (uint32_t c = 0; c < dw->code_count; c++) {
+                DwCodeEntry ce;
+                if (dw_code_entry(dw, c, &ce))
+                    break;
+                const char *cn = dw_str(dw, ce.name);
+                if (cn && strcmp(cn, fname) == 0) {
+                    code_index = (int32_t)c;
+                    break;
+                }
+            }
+            int id = vm_add_func(vm, fname, 0, 0, 0, code_index);
+            if (id < 0)
+                return vm_fail(vm, "function table full", 0);
+            if (rd.first_address &&
+                vm_walk_chain16(vm, rd.first_address, rd.occurrences,
+                                SITE_FUNC, id))
+                return -1;
+        }
+        for (uint32_t i = 0; i < dw->vari_count; i++) {
+            DwRefDef rd;
+            if (dw_vari_def(dw, i, &rd))
+                return vm_fail(vm, "bad VARI entry", i);
+            if (rd.instance_type == -7)
+                continue; /* locals resolve via CodeLocals: not supported */
+            const char *vname = dw_str(dw, rd.name);
+            if (!vname)
+                return vm_fail(vm, "bad VARI name", i);
+            int id = vm_intern_var(vm, vname, 0);
+            if (id < 0)
+                return vm_fail(vm, "variable table full", 0);
+            if (rd.first_address &&
+                vm_walk_chain16(vm, rd.first_address, rd.occurrences,
+                                SITE_VAR, id))
+                return -1;
+        }
+        vm->v16_linked = 1;
+        vm->linked_done = 1;
+        return 0;
+    }
     /* functions first: script names resolve to CODE entries */
     for (uint32_t i = 0;; i++) {
         DwRefDef rd;
@@ -299,6 +390,7 @@ int vm_link(Vm *vm) {
         if (vm_walk_chain(vm, rd.first_address, rd.occurrences, SITE_VAR, id))
             return -1;
     }
+    vm->linked_done = 1;
     return 0;
 }
 
@@ -504,6 +596,21 @@ static int vm_v16_subset(uint32_t word) {
     }
 }
 
+/* Instructions allowed for v16 once its reference tables are linked:
+   the reference-free subset plus the reference-carrying instructions
+   (pop, push variable, call). pushloc (0xC1) is excluded: locals resolve
+   through CodeLocals, which is not implemented. */
+static int vm_v16_linked_subset(uint32_t word) {
+    switch (word >> 24) {
+    case 0x45: case 0xC2: case 0xC3: case 0xD9:
+        return 1;
+    case 0xC0:
+        return 1; /* a Variable operand resolves through a linked site */
+    default:
+        return vm_v16_subset(word);
+    }
+}
+
 static int vm_validate_code(Vm *vm, const DwCodeEntry *ce) {
     const Buf *b = &vm->dw->file;
     const uint32_t start = ce->code_offset;
@@ -515,9 +622,19 @@ static int vm_validate_code(Vm *vm, const DwCodeEntry *ce) {
     int rc = 0;
     for (uint32_t pc = start; pc < end;) {
         const uint32_t word = bk_u32(b, pc);
-        if (vm->dw->code_version == 16 && !vm_v16_subset(word)) {
-            rc = vm_fail(vm, "instruction outside the reference-free v16 subset", pc);
-            goto done;
+        if (vm->dw->code_version == 16) {
+            if ((word >> 24) == 0xC1) {
+                rc = vm_fail(vm, "v16 locals via CodeLocals are not supported", pc);
+                goto done;
+            }
+            int ok = vm->v16_linked
+                ? vm_v16_linked_subset(word) : vm_v16_subset(word);
+            if (!ok) {
+                rc = vm_fail(vm, vm->v16_linked
+                    ? "instruction outside the linked v16 subset"
+                    : "instruction outside the reference-free v16 subset", pc);
+                goto done;
+            }
         }
         const uint32_t width = vm_insn_size(word);
         if (!width || width > end - pc) {
@@ -625,6 +742,7 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
             VmVal v = vm_pop(vm);
             if (vm->error[0]) goto out;
             if (!s) { vm_fail(vm, "unlinked variable store", pc); goto out; }
+            if (s->aux) { vm_fail(vm, "unsupported variable reference type", pc); goto out; }
             if (inst == -3 || inst == -2) {
                 /* other/all assignment: outside the core model */
             }
@@ -697,6 +815,7 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
                 uint32_t ref = pc + 4;
                 const VmSite *s = vm_find_site(vm, ref, SITE_VAR);
                 if (!s) { vm_fail(vm, "unlinked variable load", pc); goto out; }
+                if (s->aux) { vm_fail(vm, "unsupported variable reference type", pc); goto out; }
                 const char *vname = vm->vars[s->id].name;
                 int argi = vm_argument_index(vname);
                 VmVal v;
@@ -742,6 +861,7 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
             uint32_t ref = pc + 4;
             const VmSite *s = vm_find_site(vm, ref, SITE_FUNC);
             if (!s) { vm_fail(vm, "unlinked call site", pc); goto out; }
+            if (s->aux) { vm_fail(vm, "unsupported function reference type", pc); goto out; }
             VmVal fargs[16];
             int n = argc > 16 ? 16 : argc;
             for (int i = n - 1; i >= 0; i--)
@@ -779,6 +899,11 @@ out:
 int vm_call_script(Vm *vm, const char *name, const VmVal *args, int argc,
                    VmVal *ret) {
     if (vm_check_code_version(vm)) return -1;
+    if (!vm->linked_done && vm_link(vm)) {
+        char eb[160];
+        vm_get_error(vm, eb, sizeof eb);
+        return vm_fail(vm, eb, 0);
+    }
     int fid = -1;
     for (int i = 0; i < vm->nfuncs; i++)
         if (strcmp(vm->funcs[i].name, name) == 0) { fid = i; break; }
