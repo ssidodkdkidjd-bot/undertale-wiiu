@@ -13,6 +13,19 @@
 
 #define SCENE_MAX_OBJECTS 8
 #define SCENE_MAX_FRAMES 600
+#define SCENE_DRAW_CMDS_MAX 256
+
+#define SCENE_DRAW_SET_COLOR 1
+#define SCENE_DRAW_RECT 2
+
+/* One recorded draw-API command from a Draw event. GML colors are BGR
+   (red in the low byte). A rect command captures the active color at
+   emit time, like the documented draw-state model. */
+typedef struct {
+    uint32_t op;
+    uint32_t color;
+    int64_t a[5];
+} SceneDrawCmd;
 
 #define SCENE_EVENT_CREATE 0
 #define SCENE_EVENT_STEP 3
@@ -48,6 +61,9 @@ typedef struct {
 typedef struct {
     uint32_t count;
     uint32_t room_index;    /* room used for placements, or (uint32_t)-1 */
+    uint32_t draw_cmd_count;   /* commands from the last frame */
+    uint32_t draw_cmds_dropped;/* emissions past SCENE_DRAW_CMDS_MAX */
+    SceneDrawCmd draw_cmds[SCENE_DRAW_CMDS_MAX];
     SceneObjectResult objects[SCENE_MAX_OBJECTS];
 } SceneResult;
 

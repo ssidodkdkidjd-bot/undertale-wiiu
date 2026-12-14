@@ -316,3 +316,12 @@ documented subtype order (public corrections wiki: Step 1 begin, 0
 normal, 2 end; Draw 72 begin, 0 normal, 73 end), not in list order.
 The scene fixture stores objD's events shuffled against that order with
 order-dependent arithmetic, so a list-order dispatch fails the check.
+
+The scene runner also registers two documented draw-API functions as VM
+builtins: draw_set_color and draw_rectangle. Draw events in the fixture
+call them through the ordinary call instruction with stack arguments;
+the builtins record commands (GML colors carry red in the low byte), the
+list is cleared at each frame boundary like a frame buffer, and the
+host replays the last frame's list onto the screen. The function
+semantics are ours, executed through the real reference/call machinery;
+sprites, blending and the wider draw API are not modeled.

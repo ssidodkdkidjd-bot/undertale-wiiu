@@ -2,6 +2,51 @@
 
 #include <stdio.h>
 
+/* Documented GameMaker draw API surface, minimal: draw_set_color and
+   draw_rectangle. Commands are recorded during the Draw phase and the
+   list is cleared at each frame boundary, like a frame buffer; after a
+   run it holds the last frame's commands for the host to replay. */
+typedef struct {
+    SceneDrawCmd *cmds;
+    uint32_t *count;
+    uint32_t *dropped;
+    uint32_t color;
+} DrawSink;
+
+static int bn_set_color(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                        void *ctx) {
+    DrawSink *s = ctx;
+    if (argc >= 1) s->color = (uint32_t)vm_to_int(vm, args[0]);
+    if (*s->count < SCENE_DRAW_CMDS_MAX) {
+        SceneDrawCmd *c = &s->cmds[*s->count];
+        memset(c, 0, sizeof *c);
+        c->op = SCENE_DRAW_SET_COLOR;
+        c->color = s->color;
+        (*s->count)++;
+    } else {
+        (*s->dropped)++;
+    }
+    *ret = vm_int(0);
+    return 0;
+}
+
+static int bn_rectangle(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                        void *ctx) {
+    DrawSink *s = ctx;
+    if (*s->count < SCENE_DRAW_CMDS_MAX) {
+        SceneDrawCmd *c = &s->cmds[*s->count];
+        c->op = SCENE_DRAW_RECT;
+        c->color = s->color;
+        for (int i = 0; i < 5; i++)
+            c->a[i] = i < argc ? vm_to_int(vm, args[i]) : 0;
+        (*s->count)++;
+    } else {
+        (*s->dropped)++;
+    }
+    *ret = vm_int(0);
+    return 0;
+}
+
 static int place_explicit(const ScenePlan *plan, SceneResult *out) {
     for (uint32_t i = 0; i < plan->placement_count; i++)
         out->objects[i].object_index = plan->placements[i].object_index;
@@ -43,6 +88,11 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
     Vm *vm = vm_create(dw);
     if (!vm) return -1;
     int rc = -1;
+    DrawSink sink = { out->draw_cmds, &out->draw_cmd_count,
+                      &out->draw_cmds_dropped, 0 };
+    if (vm_register_builtin(vm, "draw_set_color", 1, bn_set_color, &sink)
+        || vm_register_builtin(vm, "draw_rectangle", 5, bn_rectangle, &sink))
+        goto done;
     if (vm_link(vm)) goto done;
     int n;
     if (plan->placements) {
@@ -96,6 +146,7 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
                 }
             }
         }
+        out->draw_cmd_count = 0; /* frame clear, before Draw events */
         for (uint32_t i = 0; i < out->count; i++) {
             SceneObjectResult *res = &out->objects[i];
             int32_t draws[3] = {res->draw_begin_code, res->draw_code,
