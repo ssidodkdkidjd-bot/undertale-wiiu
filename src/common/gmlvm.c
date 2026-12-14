@@ -449,6 +449,70 @@ static int vm_cmp(Vm *vm, uint32_t block, uint32_t pc) {
     return vm_push(vm, vm_int(r));
 }
 
+/* Instruction widths for the v15 subset this VM executes. */
+static uint32_t vm_insn_size(uint32_t word) {
+    switch (word >> 24) {
+    case 0x45: case 0xC1: case 0xC2: case 0xC3: case 0xD9:
+        return 8;
+    case 0xC0:
+        switch ((word >> 16) & 0xFF) {
+        case 0: case 3: return 12;
+        case 1: case 2: case 4: case 5: case 6: return 8;
+        case 15: return 4;
+        default: return 0;
+        }
+    case 0x07: case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x0C:
+    case 0x0D: case 0x0E: case 0x0F: case 0x10: case 0x11: case 0x12:
+    case 0x13: case 0x14: case 0x15: case 0x84: case 0x86: case 0x9C:
+    case 0x9D: case 0x9E: case 0xB6: case 0xB7: case 0xB8: case 0xBA:
+    case 0xBB: case 0xFF:
+        return 4;
+    default: return 0;
+    }
+}
+
+static int64_t vm_branch_target(uint32_t word, uint32_t pc) {
+    const uint32_t raw = word & 0xFFFFFFu;
+    const int32_t delta = (int32_t)raw - ((raw & 0x800000u) ? 0x1000000 : 0);
+    return (int64_t)pc + (int64_t)delta * 4;
+}
+
+static int vm_validate_code(Vm *vm, const DwCodeEntry *ce) {
+    const Buf *b = &vm->dw->file;
+    const uint32_t start = ce->code_offset;
+    const uint32_t end = start + ce->length;
+    if (ce->length % 4u) return vm_fail(vm, "truncated instruction", end);
+    if (ce->length > 1024u * 1024u) return vm_fail(vm, "script too large", start);
+    uint8_t *boundary = calloc(ce->length / 4u + 1u, 1);
+    if (!boundary) return vm_fail(vm, "could not allocate instruction map", start);
+    int rc = 0;
+    for (uint32_t pc = start; pc < end;) {
+        const uint32_t width = vm_insn_size(bk_u32(b, pc));
+        if (!width || width > end - pc) {
+            rc = vm_fail(vm, width ? "truncated instruction operand" : "unsupported instruction", pc);
+            goto done;
+        }
+        boundary[(pc - start) / 4u] = 1;
+        pc += width;
+    }
+    boundary[ce->length / 4u] = 1; /* branch to exact end means exit */
+    for (uint32_t pc = start; pc < end;) {
+        uint32_t word = bk_u32(b, pc);
+        uint32_t op = word >> 24;
+        if (op == 0xB6 || op == 0xB7 || op == 0xB8) {
+            const int64_t target = vm_branch_target(word, pc);
+            if (target < start || target > end || !boundary[(target - start) / 4u]) {
+                rc = vm_fail(vm, "branch target is not an instruction boundary", pc);
+                goto done;
+            }
+        }
+        pc += vm_insn_size(word);
+    }
+done:
+    free(boundary);
+    return rc;
+}
+
 static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
                    VmVal *ret) {
     DwCodeEntry ce;
@@ -456,6 +520,7 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
         return vm_fail(vm, "bad code entry", 0);
     if (vm->depth_guard >= VM_DEPTH_MAX)
         return vm_fail(vm, "call depth exceeded", 0);
+    if (vm_validate_code(vm, &ce)) return -1;
 
     VmFrame fr;
     memset(&fr, 0, sizeof fr);
@@ -483,7 +548,7 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
         uint32_t block = bk_u32(b, pc);
         uint32_t op = block >> 24;
         uint32_t types = (block >> 16) & 0xFF;
-        uint32_t adv = 4;
+        const uint32_t adv = vm_insn_size(block);
 
         switch (op) {
         case 0x07: { /* conv */
@@ -532,7 +597,6 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
                 /* other/all assignment: outside the core model */
             }
             vm_var_set(vm, &fr, s->id, v);
-            adv = 8;
             break;
         }
         case 0x86: { /* dup */
@@ -556,8 +620,7 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
             if (vm->error[0]) goto out;
             break;
         case 0xB6: { /* b */
-            int32_t off = bk_i24(b, pc);
-            pc = pc + (uint32_t)(off * 4);
+            pc = (uint32_t)vm_branch_target(block, pc);
             if (pc < ce.code_offset || pc > end) {
                 vm_fail(vm, "branch out of range", pc);
                 goto out;
@@ -569,8 +632,7 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
             if (vm->error[0]) goto out;
             int t = vm_truth(vm, v);
             if ((op == 0xB7 && t) || (op == 0xB8 && !t)) {
-                int32_t off = bk_i24(b, pc);
-                pc = pc + (uint32_t)(off * 4);
+                pc = (uint32_t)vm_branch_target(block, pc);
                 if (pc < ce.code_offset || pc > end) {
                     vm_fail(vm, "branch out of range", pc);
                     goto out;
@@ -611,25 +673,20 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
                 else
                     v = vm_var_get(vm, &fr, s->id);
                 if (vm_push(vm, v)) goto out;
-                adv = 8;
             } else if (dtype == 2 || dtype == 4) { /* i32 / bool */
                 VmVal v = vm_int(bk_i32(b, pc + 4));
                 if (vm_push(vm, v)) goto out;
-                adv = 8;
             } else if (dtype == 0) { /* double */
                 if (vm_push(vm, vm_real(bk_f64(b, pc + 4)))) goto out;
-                adv = 12;
             } else if (dtype == 3) { /* int64 */
                 VmVal v = vm_int((int64_t)bk_u64(b, pc + 4));
                 v.tag = VT_I64;
                 if (vm_push(vm, v)) goto out;
-                adv = 12;
             } else if (dtype == 1) { /* float */
                 uint32_t u = bk_u32(b, pc + 4);
                 float fv;
                 memcpy(&fv, &u, 4);
                 if (vm_push(vm, vm_real(fv))) goto out;
-                adv = 8;
             } else if (dtype == 6) { /* string */
                 VmVal v = vm_undef();
                 v.tag = VT_STR_PTR;
@@ -639,7 +696,6 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
                     goto out;
                 }
                 if (vm_push(vm, v)) goto out;
-                adv = 8;
             } else if (dtype == 15) { /* int16 constant via pushcst */
                 VmVal v = vm_int((int16_t)(block & 0xFFFF));
                 if (vm_push(vm, v)) goto out;
@@ -664,7 +720,6 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
             int crc = vm_invoke_func(vm, s->id, fargs, n, &rv, pc);
             if (crc) goto out;
             if (vm_push(vm, rv)) goto out;
-            adv = 8;
             break;
         }
         case 0xFF: { /* break / guard */
