@@ -72,4 +72,17 @@ typedef struct {
 
 int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out);
 
+/* Draw-API command sink used by the draw builtins; the diagnostic owns
+   a small one so draw_set_color/draw_rectangle/draw_sprite resolve the
+   same way outside a scene run. */
+typedef struct {
+    SceneDrawCmd *cmds;
+    uint32_t cap;      /* slots in cmds[] */
+    uint32_t *count;
+    uint32_t *dropped;
+    uint32_t color;
+} SceneDrawSink;
+
+int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink);
+
 #endif
