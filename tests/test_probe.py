@@ -107,6 +107,29 @@ class CodeLayoutTests(unittest.TestCase):
     def test_unknown_bytecode_version_is_not_guessed(self):
         self.check_entry(99, -16, [])
 
+    def test_v14_is_inspectable_but_not_executable(self):
+        gen8 = bytearray(104)
+        gen8[1] = 14
+        code_start = 8 + 8 + len(gen8) + 8
+        entry = code_start + 8
+        name = entry + 12 + 8 + 4
+        code = struct.pack('<4I', 1, entry, name, 4) + bytes.fromhex('0000009d')
+        raw = archive(chunk(b'GEN8', gen8), chunk(b'CODE', code),
+                      chunk(b'STRG', b'\0' * 4 + b'test\0'))
+        runner = str(PROBE.parents[1] / 'gmlrun')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'v14.win'
+            path.write_bytes(raw)
+            inspected = subprocess.check_output([runner, 'info', str(path)],
+                                                text=True, timeout=5)
+            result = subprocess.run([runner, 'call', str(path), 'test'],
+                                    capture_output=True, text=True, timeout=5)
+        self.assertIn('CODE: 1 entries (bytecode v14 layout)', inspected)
+        self.assertIn('[0] test len=4', inspected)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('VM accepts bytecode v15 only', result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
