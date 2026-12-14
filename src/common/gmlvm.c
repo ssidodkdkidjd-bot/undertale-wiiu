@@ -891,6 +891,21 @@ out:
     return rc;
 }
 
+int vm_call_code(Vm *vm, int32_t code_index, const VmVal *args, int argc,
+                 VmVal *ret) {
+    if (vm_check_code_version(vm)) return -1;
+    if (!vm->linked_done && vm_link(vm)) {
+        char eb[160];
+        vm_get_error(vm, eb, sizeof eb);
+        return vm_fail(vm, eb, 0);
+    }
+    vm->error[0] = 0;
+    if (code_index < 0 || code_index >= (int32_t)vm->dw->code_count)
+        return vm_fail(vm, "bad code entry index", 0);
+    vm->budget = VM_BUDGET;
+    return vm_exec(vm, code_index, args, argc, ret);
+}
+
 int vm_call_script(Vm *vm, const char *name, const VmVal *args, int argc,
                    VmVal *ret) {
     if (vm_check_code_version(vm)) return -1;
