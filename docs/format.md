@@ -277,3 +277,19 @@ not settle runtime semantics (calling convention, argument counts, instance
 types, event dispatch), layouts the file never exercises, or the OBJT
 events-array offset, and structurally equivalent hypotheses may tie. Chain
 walks are capped so corrupt or cyclic data terminates as inconsistent.
+
+## Verified OBJT events layout (WAD16)
+
+Verified against a real GameMaker Studio 1.4 archive with full structural
+consistency across every object (aggregate counts only; no game content
+read or retained): each object record is a 44-byte prefix (name, sprite,
+visible, solid, depth, persistent, parent, texture mask, physics flags,
+collision shape), a 9-field physics block, then the events section at
+offset 80. The events section is a pointer list of exactly 13 inner lists,
+one per documented event type; each event is a subtype word plus an
+actions pointer list; each action is 14 words whose documented constants
+hold except the second word (usually 603, not always), and every action's
+CODE index is valid. tools/check_room_layout.py verifies this model.
+ROOM instance lists anchor at the room record's offset-48 pointer in most
+rooms, but the roughly 44-byte instance records do not match the older
+36-byte public layout and their fields are unverified.

@@ -73,18 +73,15 @@ def build(events_offset=80, bad_action=False, bad_instance=False):
     room_abs = objt_abs + len(objt_body) + 8
     rec_abs = room_abs + 8
     list_abs = rec_abs + 84
-    room_body = bytearray(8 + 84 + 4 + 2 * 36)
+    room_body = bytearray(8 + 84 + 4 + 2 * 44)
     struct.pack_into('<I', room_body, 0, 1)
     struct.pack_into('<I', room_body, 4, rec_abs)
-    struct.pack_into('<I', room_body, 8 + 48, list_abs)  # ObjOffset
+    struct.pack_into('<I', room_body, 8 + 48, list_abs)  # object list pointer
     struct.pack_into('<I', room_body, 8 + 84, 2)
-    obj_id = 99 if bad_instance else 0
-    struct.pack_into('<3i', room_body, 8 + 84 + 4, 10, 20, obj_id)
-    struct.pack_into('<i', room_body, 8 + 84 + 4 + 16, -1)  # CreationCodeID
-    struct.pack_into('<2f', room_body, 8 + 84 + 4 + 20, 1.0, 1.0)
-    struct.pack_into('<3i', room_body, 8 + 84 + 4 + 36, 30, 40, 1)
-    struct.pack_into('<i', room_body, 8 + 84 + 4 + 36 + 16, 0)
-    struct.pack_into('<2f', room_body, 8 + 84 + 4 + 36 + 20, 2.0, 0.5)
+    for i in range(2):
+        inst = 8 + 84 + 4 + 44 * i
+        if not bad_instance:
+            struct.pack_into('<I', room_body, inst + 12, 100000 + i)  # id-like
 
     return archive(chunk(b'GEN8', bytes(gen8)), chunk(b'CODE', code_body),
                    chunk(b'OBJT', bytes(objt_body)),
@@ -110,29 +107,32 @@ class RoomLayoutTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         report = json.loads(proc.stdout)
         self.assertTrue(report['consistent'], report)
-        self.assertEqual(report['objt_events']['winning_offset'], 80)
-        self.assertEqual(report['room_instances']['instances_consistent'], 2)
+        self.assertEqual(report['objt_events']['offset_votes'], {'80': 2})
+        self.assertEqual(report['objt_events']['objects_without_valid_offset'], 0)
+        self.assertEqual(report['room_instances']['id_anchored_records_44b'], 2)
         self.assertNotIn('Create', proc.stdout)
 
     def test_alternate_events_offset_is_detected(self):
         proc = self.exercise(build(events_offset=88))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         report = json.loads(proc.stdout)
-        self.assertEqual(report['objt_events']['winning_offset'], 88)
+        self.assertEqual(report['objt_events']['offset_votes'], {'88': 2})
 
     def test_broken_action_magic_is_inconsistent(self):
         proc = self.exercise(build(bad_action=True))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         report = json.loads(proc.stdout)
-        self.assertIsNone(report['objt_events']['winning_offset'])
+        self.assertEqual(report['objt_events']['offset_votes'], {'80': 1})
+        self.assertEqual(report['objt_events']['objects_without_valid_offset'], 1)
         self.assertFalse(report['consistent'])
 
-    def test_bad_instance_object_index_is_inconsistent(self):
+    def test_instances_without_id_anchor_are_counted(self):
         proc = self.exercise(build(bad_instance=True))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         report = json.loads(proc.stdout)
-        self.assertFalse(report['room_instances']['consistent'])
-        self.assertFalse(report['consistent'])
+        self.assertEqual(report['room_instances']['id_anchored_records_44b'], 0)
+        self.assertEqual(report['room_instances']['record_field_layout'],
+                         'unverified')
 
 
 if __name__ == '__main__':

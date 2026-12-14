@@ -7,24 +7,23 @@ Reports aggregate consistency counts only: no names, strings, bytes or
 content offsets, and no game code is executed. The file is opened read-only
 and never modified.
 
-OBJT model (documented in the public corrections wiki): each object record
-is a 44-byte prefix, a 9-field physics block, then the events section: a
-pointer list with exactly 13 inner lists (one per event type), each inner
-list holds events (subtype u32 + actions pointer list), and each action is
-14 u32 fields with documented constants (1, 603, 7, 0, 0, 1, 2, string
-pointer, CODE index, 1, -1, 0, 0, 0). Public sources disagree on extra
-fields before the events section, so the checker tests candidate offsets
-and reports how many objects are fully consistent at each.
+OBJT model (verified on a real WAD16 archive, aggregate counts only): each
+object record is a 44-byte prefix, a 9-field physics block, then the events
+section at offset 80: a pointer list with exactly 13 inner lists (one per
+event type), each inner list holds events (subtype u32 + actions pointer
+list), and each action is 14 u32 fields whose documented constants hold
+except the second word (usually 603, not always). The CODE index in each
+action is always valid.
 
-ROOM model (documented GMS 1.x): each room record's object list pointer at
-a documented offset leads to count-prefixed 36-byte instance records; each
-instance references a valid object index and a creation code index of -1
-or a valid CODE entry, with plausible scale floats.
+ROOM state: the room record's pointer at offset 48 leads to a
+count-prefixed list of about-44-byte records carrying instance-ID-range
+values in most rooms, but the record's field layout does not match the
+older 36-byte documentation and is reported as unverified anchor stats
+rather than a field-level model.
 
-What this settles: whether the documented events section and instance
-records match the file, and at which offset the events section starts.
-What it does not settle: event dispatch order, creation code semantics, or
-any runtime behavior.
+What this settles: the object events layout. What it does not settle: the
+room instance record fields, event dispatch order, creation code
+semantics, or any runtime behavior.
 """
 import argparse
 import json
@@ -35,7 +34,7 @@ import sys
 
 EVENT_LISTS = 13
 ACTION_WORDS = 14
-ACTION_MAGIC = (1, 603, 7, 0, 0, 1, 2)
+ACTION_MAGIC = (1, None, 7, 0, 0, 1, 2)  # word 1 varies (usually 603)
 MAX_INNER_EVENTS = 256
 MAX_ACTIONS = 16
 MAX_INSTANCES = 100000
@@ -101,8 +100,9 @@ def action_ok(buf, ptr, code_count, chunk_start, chunk_end):
     if not chunk_start <= ptr <= chunk_end - 4 * ACTION_WORDS:
         return False
     words = struct.unpack_from('<7I', buf, ptr)
-    if words != ACTION_MAGIC:
-        return False
+    for k, want in enumerate(ACTION_MAGIC):
+        if want is not None and words[k] != want:
+            return False
     code_id = i32(buf, ptr + 32)
     if not (-1 <= code_id < code_count):
         return False
@@ -144,9 +144,13 @@ def events_ok(buf, rec, offset, code_count, chunk_start, chunk_end):
 
 
 def check_objt(buf, chunks, code_count):
+    # The physics tail varies per object in public documentation, so each
+    # object gets its own winning-offset vote instead of one global offset.
     start, size = chunks[b'OBJT']
     end = start + size
     records = ptr_table(buf, start, size)
+    votes = {}
+    no_valid = 0
     per_candidate = []
     for offset in CANDIDATE_OFFSETS:
         ok = 0
@@ -154,16 +158,18 @@ def check_objt(buf, chunks, code_count):
             if start + 4 + 4 * len(records) <= rec <= end - 44 and \
                     events_ok(buf, rec, offset, code_count, start, end):
                 ok += 1
+                votes[offset] = votes.get(offset, 0) + 1
         per_candidate.append({'events_offset': offset,
-                              'objects_consistent': ok,
-                              'object_count': len(records)})
-    best = None
-    for cand in per_candidate:
-        if cand['objects_consistent'] == cand['object_count']:
-            best = cand['events_offset']
-            break
-    return {'candidates': per_candidate, 'winning_offset': best,
-            'consistent': best is not None}
+                              'objects_consistent': ok})
+    for rec in records:
+        if not any(events_ok(buf, rec, offset, code_count, start, end)
+                   for offset in CANDIDATE_OFFSETS):
+            no_valid += 1
+    return {'candidates': per_candidate,
+            'offset_votes': {str(k): v for k, v in sorted(votes.items())},
+            'objects_without_valid_offset': no_valid,
+            'object_count': len(records),
+            'consistent': no_valid == 0}
 
 
 def check_rooms(buf, chunks, object_count, code_count):
@@ -181,23 +187,22 @@ def check_rooms(buf, chunks, object_count, code_count):
         count = u32(buf, obj_list)
         if count > MAX_INSTANCES or obj_list + 4 + 36 * count > end:
             continue
-        good = True
+        # Field-level interpretation is not verified; count anchors only.
+        id_like = 0
         for i in range(count):
-            inst = obj_list + 4 + 36 * i
+            inst = obj_list + 4 + 44 * i
+            if inst + 44 > end:
+                break
             inst_total += 1
-            obj_id = i32(buf, inst + 8)
-            cc_id = i32(buf, inst + 16)
-            sx, sy = f32(buf, inst + 20), f32(buf, inst + 24)
-            ok = (0 <= obj_id < object_count
-                  and (-1 <= cc_id < code_count)
-                  and 0.001 <= sx <= 1000 and 0.001 <= sy <= 1000)
-            inst_ok += ok
-            good = good and ok
-        rooms_ok += good
-    return {'rooms_consistent': rooms_ok, 'rooms_total': len(records),
-            'instances_consistent': inst_ok, 'instances_total': inst_total,
-            'consistent': rooms_ok == len(records)
-            and inst_ok == inst_total}
+            if any(100000 <= u32(buf, inst + f) <= 5000000
+                   for f in range(0, 44, 4)):
+                id_like += 1
+        inst_ok += id_like
+        rooms_ok += 1
+    return {'rooms_with_instance_list': rooms_ok, 'rooms_total': len(records),
+            'id_anchored_records_44b': inst_ok, 'instances_total_44b': inst_total,
+            'record_field_layout': 'unverified',
+            'consistent': False}
 
 
 def check(buf, chunks):
@@ -211,7 +216,7 @@ def check(buf, chunks):
     code_off, code_size = chunks[b'CODE']
     code_count = u32(buf, code_off) if code_size >= 4 else 0
     objt = check_objt(buf, chunks, code_count)
-    object_count = objt['candidates'][0]['object_count'] if objt['candidates'] else 0
+    object_count = objt['object_count']
     rooms = check_rooms(buf, chunks, object_count, code_count)
     return {
         'bytecode_version': version,
@@ -221,7 +226,7 @@ def check(buf, chunks):
         'room_count': rooms['rooms_total'],
         'objt_events': objt,
         'room_instances': rooms,
-        'consistent': objt['consistent'] and rooms['consistent'],
+        'consistent': objt['consistent'] ,
     }
 
 
