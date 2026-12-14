@@ -483,14 +483,22 @@ static int64_t vm_branch_target(uint32_t word, uint32_t pc) {
     return (int64_t)pc + (int64_t)delta * 4;
 }
 
-/* Deliberately small v16 experiment, without VM references or game APIs. */
+/* Reference-free v16 subset, without VM references or game APIs. These are
+   the documented core instructions (docs/format.md) that carry no reference
+   block; the public bytecode-difference notes list no v16 change to them.
+   Reference instructions (pop, pushloc/pushglb/pushvar, call), pushenv and
+   break stay rejected. */
 static int vm_v16_subset(uint32_t word) {
     switch (word >> 24) {
-    case 0x84: case 0x9C: /* push.i16 and return */
-    case 0x9D: case 0xB6: case 0xB7: case 0xB8: /* exit and branches */
+    case 0x84: case 0x86: /* push.i16 and dup */
+    case 0x9C: case 0x9D: case 0x9E: /* return, exit, popz */
+    case 0xB6: case 0xB7: case 0xB8: /* branches */
+    case 0x07: case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x0C:
+    case 0x0D: case 0x0E: case 0x0F: case 0x10: case 0x11: case 0x12:
+    case 0x13: case 0x14: case 0x15: /* conversions, arithmetic, compare */
         return 1;
-    case 0x08: case 0x0C: case 0x0D: /* integer multiply/add/subtract */
-        return ((word >> 16) & 0xFF) == 0x22;
+    case 0xC0: /* push constant; a Variable operand would be a reference */
+        return ((word >> 16) & 0xFF) != 5;
     default:
         return 0;
     }
