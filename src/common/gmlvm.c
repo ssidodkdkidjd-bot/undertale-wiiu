@@ -50,6 +50,7 @@ struct Vm {
 
     VmVal stack[VM_STACK_MAX];
     int sp;
+    int stack_base; /* bottom of the currently executing script frame */
 
     VmVar vars[VM_VARS_MAX];
     int nvars;
@@ -303,11 +304,11 @@ static int vm_push(Vm *vm, VmVal v) {
     return 0;
 }
 static VmVal vm_pop(Vm *vm) {
-    if (vm->sp <= 0) { snprintf(vm->error, sizeof vm->error, "stack underflow"); return vm_undef(); }
+    if (vm->sp <= vm->stack_base) { snprintf(vm->error, sizeof vm->error, "stack underflow"); return vm_undef(); }
     return vm->stack[--vm->sp];
 }
 static VmVal vm_peek(Vm *vm) {
-    if (vm->sp <= 0) { snprintf(vm->error, sizeof vm->error, "stack underflow"); return vm_undef(); }
+    if (vm->sp <= vm->stack_base) { snprintf(vm->error, sizeof vm->error, "stack underflow"); return vm_undef(); }
     return vm->stack[vm->sp - 1];
 }
 
@@ -469,6 +470,9 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
     uint32_t pc = ce.code_offset;
     uint32_t end = ce.code_offset + ce.length;
     int rc = -1;
+    const int caller_base = vm->stack_base;
+    const int frame_base = vm->sp;
+    vm->stack_base = frame_base;
     vm->depth_guard++;
 
     while (pc < end) {
@@ -562,6 +566,7 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
         }
         case 0xB7: case 0xB8: { /* bt / bf */
             VmVal v = vm_pop(vm);
+            if (vm->error[0]) goto out;
             int t = vm_truth(vm, v);
             if ((op == 0xB7 && t) || (op == 0xB8 && !t)) {
                 int32_t off = bk_i24(b, pc);
@@ -670,12 +675,15 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
             vm_fail(vm, "unknown opcode", pc);
             goto out;
         }
+        if (vm->error[0]) goto out;
         pc += adv;
     }
     /* fell off the end: implicit exit */
     *ret = vm_undef();
     rc = 0;
 out:
+    vm->sp = frame_base;
+    vm->stack_base = caller_base;
     free(fr.locals);
     vm->depth_guard--;
     return rc;
