@@ -106,8 +106,47 @@ static int dw_parse_vari_func(DwFile *dw) {
             return -5;
         dw->func_content_off = f->offset + 4u;
         dw->func_count = count;
+        /* CodeLocals: counted list of variable-length records after the
+           function records. Each record: LocalsCount, code entry name,
+           then LocalsCount Index/Name pairs (8 bytes each). */
+        uint32_t p = f->offset + 4u + 12u * count;
+        uint32_t end = f->offset + f->size;
+        if (p == end) {
+            dw->codelocals_count = 0;
+        } else {
+            if (end - p < 4u) return -5;
+            uint32_t n = bk_u32(&dw->file, p);
+            dw->codelocals_count = n;
+            dw->codelocals_off = p;
+            p += 4u;
+            for (uint32_t i = 0; i < n; i++) {
+                if (end - p < 8u) return -5;
+                uint32_t locals = bk_u32(&dw->file, p);
+                if (locals > (end - p - 8u) / 8u) return -5;
+                p += 8u + 8u * locals;
+            }
+            if (p != end) return -5;
+        }
     }
     return 0;
+}
+
+int dw_codelocals_def(const DwFile *dw, uint32_t index, DwCodeLocals *out) {
+    if (index >= dw->codelocals_count || !dw->codelocals_off)
+        return -1;
+    const Buf *b = &dw->file;
+    uint32_t p = dw->codelocals_off + 4u;
+    for (uint32_t i = 0; i <= index; i++) {
+        uint32_t locals = bk_u32(b, p);
+        if (i == index) {
+            out->locals_count = locals;
+            out->name = bk_u32(b, p + 4);
+            out->locals_off = p + 8;
+            return 0;
+        }
+        p += 8u + 8u * locals;
+    }
+    return -1;
 }
 
 int dw_open(DwFile *dw, const void *data, size_t size) {

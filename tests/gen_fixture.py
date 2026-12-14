@@ -429,9 +429,9 @@ def build_v16_linked():
         def popz(self):
             self.buf += bytes((0, 0, 2, 0x9E))
 
-        def call(self, name):
+        def call(self, name, argc=0):
             self._site(name)
-            self.buf += bytes((0, 0, 2, 0xD9)) + b'\0\0\0\0'
+            self.buf += bytes((argc & 0xFF, (argc >> 8) & 0xFF, 2, 0xD9)) + b'\0\0\0\0'
 
         def pushref(self, op, inst, name, rtype=NORMAL):
             self._site(name)
@@ -444,9 +444,9 @@ def build_v16_linked():
             self.buf += bytes((0, 0, 0, rtype))
 
     builders = []
-    for i in range(7):
+    for i in range(10):
         builders.append(A16(i))
-    inc, f1, f2, main, selfvar, badtype, local = builders
+    inc, f1, f2, main, selfvar, badtype, local, add2, localuse, main2 = builders
 
     inc.pushref(0xC2, -5, 'g_x')
     inc.pushi32(1)
@@ -480,21 +480,47 @@ def build_v16_linked():
     badtype.pushref(0xC3, -1, 'g_arr', rtype=0x80)
     badtype.ret()
 
-    local.pushref(0xC1, -7, 'l_tmp')
+    local.pushref(0xC1, -7, 'l_missing')
     local.ret()
 
+    add2.pushref(0xC1, -7, 'argument0')
+    add2.pushref(0xC1, -7, 'argument1')
+    add2.add()
+    add2.ret()
+
+    localuse.pushi32(5)
+    localuse.pop(-7, 'l_tmp')
+    localuse.pushref(0xC1, -7, 'l_tmp')
+    localuse.pushi32(37)
+    localuse.add()
+    localuse.ret()
+
+    main2.pushi32(20)
+    main2.pushi32(22)
+    main2.call('gml_Script_add2', argc=2)
+    main2.ret()
+
     names = ['gml_Script_inc', 'gml_Script_f1', 'gml_Script_f2', 'v16_main',
-             'v16_selfvar', 'v16_badtype', 'v16_local']
+             'v16_selfvar', 'v16_badtype', 'v16_local', 'gml_Script_add2',
+             'v16_localuse', 'v16_main2']
     var_specs = [  # name, instance_type, var_id, chain order (entry, buf off)
         ('g_x', -5, 0, [sites['g_x'][2], sites['g_x'][0], sites['g_x'][1]]),
         ('myvar', -1, 1, sites['myvar']),
         ('g_arr', -5, 2, sites['g_arr']),
-        ('l_tmp', -7, 0, sites['l_tmp']),
+        ('l_tmp', -7, 2, sites['l_tmp']),
+        ('argument0', -7, 0, sites['argument0']),
+        ('argument1', -7, 1, sites['argument1']),
     ]
     func_specs = [  # name, chain order
         ('gml_Script_f1', sites['gml_Script_f1']),
         ('gml_Script_f2', sites['gml_Script_f2']),
         ('gml_Script_inc', sites['gml_Script_inc']),
+        ('gml_Script_add2', sites['gml_Script_add2']),
+    ]
+    # Documented CodeLocals metadata (debugger-only; execution uses chains)
+    codelocals = [
+        ('gml_Script_add2', ['argument0', 'argument1']),
+        ('v16_localuse', ['l_tmp']),
     ]
     stale_link = {'g_x': 0x7FFF00}  # final next: nonzero, out of bounds
 
@@ -530,7 +556,8 @@ def build_v16_linked():
 
     # STRG (VARI and FUNC chunks sit between CODE and STRG in the FORM)
     vari_len = 12 + 20 * len(var_specs)
-    func_len = 4 + 12 * len(func_specs) + 4
+    func_len = (4 + 12 * len(func_specs) + 4
+                + sum(8 + 8 * len(locals_) for _, locals_ in codelocals))
     strg_abs = code_abs + len(code_body) + 8 + vari_len + 8 + func_len + 8
     all_names = list(dict.fromkeys(
         names + [v[0] for v in var_specs] + [f[0] for f in func_specs]))
@@ -547,19 +574,25 @@ def build_v16_linked():
     for i, b in enumerate(builders):
         rec = code_hdr + 20 * i
         struct.pack_into('<I', code_body, rec, name_ptr[names[i]])
+        if names[i] == 'gml_Script_add2':
+            struct.pack_into('<H', code_body, rec + 10, 2)  # declared args
 
     # VARI
-    vari_body = bytearray(struct.pack('<3I', 2, 2, 0))
+    vari_body = bytearray(struct.pack('<3I', 2, 2, 2))
     for name, itype, varid, chain in var_specs:
         rtype = 0x80 if name == 'g_arr' else NORMAL
         first, occ = patch_chain(chain, rtype, stale_link.get(name, 0))
         vari_body += struct.pack('<IiiII', name_ptr[name], itype, varid, occ, first)
-    # FUNC (+ empty CodeLocals list)
+    # FUNC (+ documented CodeLocals list)
     func_body = bytearray(struct.pack('<I', len(func_specs)))
     for name, chain in func_specs:
         first, occ = patch_chain(chain, 0)
         func_body += struct.pack('<3I', name_ptr[name], occ, first)
-    func_body += struct.pack('<I', 0)
+    func_body += struct.pack('<I', len(codelocals))
+    for entry_name, locals_ in codelocals:
+        func_body += struct.pack('<2I', len(locals_), name_ptr[entry_name])
+        for index, local_name in enumerate(locals_):
+            func_body += struct.pack('<2I', index, name_ptr[local_name])
 
     return chunk(b'FORM', chunk(b'GEN8', gen8)
                  + chunk(b'CODE', bytes(code_body))

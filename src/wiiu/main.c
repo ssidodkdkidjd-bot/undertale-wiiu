@@ -151,9 +151,17 @@ static void run_v16linked_selftest(StartupScene *scene) {
     VmVal r2 = vm_int(0);
     int bad = linked && vm_call_script(vm, "v16_badtype", NULL, 0, &r2) != 0;
     check("v16 unsupported reference type rejected", bad);
+    int lu = linked && vm_call_script(vm, "v16_localuse", NULL, 0, &r) == 0 &&
+        vm_to_real(vm, r) == 42;
+    check("v16 linked locals round trip 42", lu);
+
+    int m2 = linked && vm_call_script(vm, "v16_main2", NULL, 0, &r) == 0 &&
+        vm_to_real(vm, r) == 42;
+    check("v16 linked args call returns 42", m2);
+
     int loc = linked && vm_call_script(vm, "v16_local", NULL, 0, &r2) != 0;
-    check("v16 locals rejected explicitly", loc);
-    scene->v16l_pass = m && sv && f1 && bad && loc;
+    check("v16 unlinked local load rejected", loc);
+    scene->v16l_pass = m && sv && f1 && bad && lu && m2 && loc;
     if (vm) vm_destroy(vm);
 }
 
@@ -219,5 +227,5 @@ int main(void) {
     show_startup(&scene);
     WHBProcShutdown();
     WHBLogCafeDeinit();
-    return g_fail != 0 || g_pass != 25;
+    return g_fail != 0 || g_pass != 27;
 }

@@ -326,12 +326,12 @@ int vm_link(Vm *vm) {
             DwRefDef rd;
             if (dw_vari_def(dw, i, &rd))
                 return vm_fail(vm, "bad VARI entry", i);
-            if (rd.instance_type == -7)
-                continue; /* locals resolve via CodeLocals: not supported */
             const char *vname = dw_str(dw, rd.name);
             if (!vname)
                 return vm_fail(vm, "bad VARI name", i);
-            int id = vm_intern_var(vm, vname, 0);
+            /* Locals (InstanceType -7) chain like other variables and use
+               frame-local storage; CodeLocals is debugger metadata. */
+            int id = vm_intern_var(vm, vname, rd.instance_type == -7);
             if (id < 0)
                 return vm_fail(vm, "variable table full", 0);
             if (rd.first_address &&
@@ -598,11 +598,10 @@ static int vm_v16_subset(uint32_t word) {
 
 /* Instructions allowed for v16 once its reference tables are linked:
    the reference-free subset plus the reference-carrying instructions
-   (pop, push variable, call). pushloc (0xC1) is excluded: locals resolve
-   through CodeLocals, which is not implemented. */
+   (pop, push variable, call, push local). */
 static int vm_v16_linked_subset(uint32_t word) {
     switch (word >> 24) {
-    case 0x45: case 0xC2: case 0xC3: case 0xD9:
+    case 0x45: case 0xC1: case 0xC2: case 0xC3: case 0xD9:
         return 1;
     case 0xC0:
         return 1; /* a Variable operand resolves through a linked site */
@@ -623,10 +622,6 @@ static int vm_validate_code(Vm *vm, const DwCodeEntry *ce) {
     for (uint32_t pc = start; pc < end;) {
         const uint32_t word = bk_u32(b, pc);
         if (vm->dw->code_version == 16) {
-            if ((word >> 24) == 0xC1) {
-                rc = vm_fail(vm, "v16 locals via CodeLocals are not supported", pc);
-                goto done;
-            }
             int ok = vm->v16_linked
                 ? vm_v16_linked_subset(word) : vm_v16_subset(word);
             if (!ok) {
@@ -904,6 +899,7 @@ int vm_call_script(Vm *vm, const char *name, const VmVal *args, int argc,
         vm_get_error(vm, eb, sizeof eb);
         return vm_fail(vm, eb, 0);
     }
+    vm->error[0] = 0; /* errors are per call; never carry them across calls */
     int fid = -1;
     for (int i = 0; i < vm->nfuncs; i++)
         if (strcmp(vm->funcs[i].name, name) == 0) { fid = i; break; }

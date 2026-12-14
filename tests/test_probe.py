@@ -343,12 +343,11 @@ class InstructionBoundaryTests(unittest.TestCase):
                                definitions=True)
         self.assertEqual(result.returncode, 1)
         self.assertIn('unlinked call site', result.stderr)
-        # pushloc is rejected with an explicit locals message.
+        # pushloc without a chain fails with an explicit unlinked message.
         result = self.run_code(0xC1F90500, 0, 0x9D000000, version=16,
                                definitions=True)
         self.assertEqual(result.returncode, 1)
-        self.assertIn('v16 locals via CodeLocals are not supported',
-                      result.stderr)
+        self.assertIn('unlinked variable load', result.stderr)
 
 
 class RoomMetadataTests(unittest.TestCase):

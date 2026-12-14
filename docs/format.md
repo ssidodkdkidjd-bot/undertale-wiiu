@@ -220,10 +220,15 @@ counts only; no game content read or retained):
   and may point backwards.
 - Function sites are always opcode 0xD9 (call). Variable sites are 0x45
   (pop), 0xC0 (push with Variable type), 0xC2 (pushglb) or 0xC3 (pushvar).
-- Local variables (InstanceType -7) do not chain through FirstAddress;
-  they resolve per code block through the CodeLocals list, which is not
-  implemented yet, so pushloc (0xC1) is rejected explicitly. Builtin
-  variables use ID -6.
+- Local variables (InstanceType -7) chain through FirstAddress like other
+  variables when they have occurrences; the VM interns them with
+  frame-local storage, so pushloc (0xC1) and local pop work. argument0..N
+  are locals resolved to the call frame by name. The CodeLocals list
+  (counted records of LocalsCount, code entry name, Index/Name pairs after
+  the FUNC function records) is parsed and bounds-checked, but execution
+  does not need it: public notes describe it as debugger metadata the game
+  runs without. Builtin variables use ID -6. A local reference without a
+  chain fails explicitly as an unlinked variable.
 
 Structural consistency is not runtime proof: calling conventions, argument
 counts and event dispatch order remain to be verified.

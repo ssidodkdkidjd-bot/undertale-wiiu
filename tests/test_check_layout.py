@@ -117,7 +117,7 @@ class LayoutCheckTests(unittest.TestCase):
         self.assertEqual(report['chains_clean'], report['chains_total'])
         self.assertEqual(report['sites_consistent'], report['sites_total'])
         self.assertGreater(report['sites_total'], 0)
-        self.assertEqual(report['vari_local_records_skipped'], 1)
+        self.assertEqual(report['vari_local_records'], 3)
         self.assertNotIn('gml_Script', proc.stdout)
 
     def test_v16_corrupted_chain_is_inconsistent(self):
