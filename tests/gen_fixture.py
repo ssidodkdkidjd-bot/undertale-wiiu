@@ -635,8 +635,19 @@ def build_scene():
         def add(self):
             self.buf += bytes((0, 0, 0x22, 0x0C))
 
+        def sub(self):
+            self.buf += bytes((0, 0, 0x22, 0x0D))
+
         def mul(self):
             self.buf += bytes((0, 0, 0x22, 0x08))
+
+        def popz(self):
+            self.buf += bytes((0, 0, 2, 0x9E))
+
+        def call(self, name, argc=0):
+            self._site(name)
+            self.buf += bytes((argc & 0xFF, (argc >> 8) & 0xFF, 2, 0xD9))
+            self.buf += bytes((0, 0, 0, 0))
 
         def ret(self, t=2):
             self.buf += bytes((0, 0, t, 0x9C))
@@ -657,10 +668,23 @@ def build_scene():
     ac.pushi32(1); ac.pop(-1, 'a_count'); ac.pushi16(0); ac.ret()
     ast.pushref(0xC3, -1, 'a_count'); ast.pushi32(1); ast.add()
     ast.pop(-1, 'a_count'); ast.pushi16(0); ast.ret()
+    adr.pushi32(0x32C864)  # GML color (red in the low byte)
+    adr.call('draw_set_color', 1); adr.popz()
+    adr.pushref(0xC3, -1, 'a_count'); adr.pushi32(10)
+    adr.pushref(0xC3, -1, 'a_count'); adr.pushi32(30); adr.add()
+    adr.pushi32(40); adr.pushi16(0)
+    adr.call('draw_rectangle', 5); adr.popz()
     adr.pushref(0xC3, -1, 'a_count'); adr.ret()
     bc.pushi32(1); bc.pop(-1, 'b_count'); bc.pushi16(0); bc.ret()
     bst.pushref(0xC3, -1, 'b_count'); bst.pushi32(5); bst.add()
     bst.pop(-1, 'b_count'); bst.pushi16(0); bst.ret()
+    bdr.pushi32(0xC86432)
+    bdr.call('draw_set_color', 1); bdr.popz()
+    bdr.pushref(0xC3, -1, 'b_count'); bdr.pushi32(150); bdr.sub()
+    bdr.pushi32(80)
+    bdr.pushref(0xC3, -1, 'b_count'); bdr.pushi32(120); bdr.sub()
+    bdr.pushi32(110); bdr.pushi16(0)
+    bdr.call('draw_rectangle', 5); bdr.popz()
     bdr.pushref(0xC3, -1, 'b_count'); bdr.ret()
     cc.pushi32(1); cc.pop(-5, 'g_cc'); cc.pushi16(0); cc.ret()
     # objD: one instance var, seven entries. Create sets d = 0; each
@@ -775,7 +799,9 @@ def build_scene():
         bc += len(b.buf)
 
     vari_len = 12 + 20 * len(var_specs)
-    func_len = 8
+    func_specs = [('draw_set_color', sites['draw_set_color']),
+                  ('draw_rectangle', sites['draw_rectangle'])]
+    func_len = 4 + 12 * len(func_specs) + 4
     objt_abs = code_abs + len(code_body) + 8 + vari_len + 8 + func_len + 8
 
     # ---- ROOM: pointer-table GameObjects (documented), v16 40-byte
@@ -819,6 +845,7 @@ def build_scene():
 
     all_names = list(dict.fromkeys(names + [v[0] for v in var_specs]
                                    + [b[0] for b in bindings]
+                                   + [f[0] for f in func_specs]
                                    + ['room0', 'room1']))
     strg_body = bytearray(struct.pack('<I', len(all_names)))
     strg_body += b'\0' * (4 * len(all_names))
@@ -858,7 +885,17 @@ def build_scene():
             code_body[rel + 7] = NORMAL
         vari_body += struct.pack('<IiiII', name_ptr[name], itype, varid,
                                  len(addrs), addrs[0])
-    func_body = struct.pack('<2I', 0, 0)
+    # FUNC with patched chains (same encoding, type byte 0)
+    func_body = bytearray(struct.pack('<I', len(func_specs)))
+    for i, (name, chain) in enumerate(func_specs):
+        addrs = [bases[e] + off for e, off in chain]
+        for j, a in enumerate(addrs):
+            rel = a - code_abs
+            nxt = 0 if j + 1 == len(addrs) else addrs[j + 1] - a
+            code_body[rel + 4:rel + 7] = struct.pack('<i', nxt)[0:3]
+            code_body[rel + 7] = 0
+        func_body += struct.pack('<3I', name_ptr[name], len(addrs), addrs[0])
+    func_body += struct.pack('<I', 0)  # no CodeLocals
 
     return chunk(b'FORM', chunk(b'GEN8', bytes(gen8))
                  + chunk(b'CODE', bytes(code_body))
