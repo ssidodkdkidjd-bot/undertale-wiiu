@@ -32,6 +32,14 @@ typedef struct {
     int v16_extra_pass;
     int v16l_pass;
     int scene_pass;
+    /* Synthetic room view: placed instances captured from the room-mode
+       scene run, rendered as colored blocks (position from the binary
+       ROOM record, color from the Draw event's return value). */
+    uint32_t vis_count;
+    struct {
+        int32_t x, y;
+        int64_t status;
+    } vis[SCENE_MAX_OBJECTS];
 } StartupScene;
 
 static void check(const char *desc, int ok) {
@@ -226,6 +234,19 @@ static void run_roomscene_selftest(StartupScene *scene) {
           && sr.objects[1].draw_status == 206);
     scene->scene_pass = scene->scene_pass && ok
         && sr.objects[1].cc_calls == 1;
+    /* Capture the placed instances for the on-screen room view. */
+    if (ok) {
+        scene->vis_count = sr.count;
+        for (uint32_t i = 0; i < sr.count; i++) {
+            scene->vis[i].x = sr.objects[i].x;
+            scene->vis[i].y = sr.objects[i].y;
+            scene->vis[i].status = sr.objects[i].draw_status;
+        }
+    }
+    check("room view carries the placed instances",
+          ok && scene->vis_count == 2
+          && scene->vis[0].x == 30 && scene->vis[0].y == 40
+          && scene->vis[1].x == 50 && scene->vis[1].y == 60);
     /* Documented subtype order (Step 1/0/2, Draw 72/0/73) against a
        fixture whose lists store the events shuffled: only subtype-aware
        dispatch reproduces the order-dependent objD counter. */
@@ -245,6 +266,23 @@ static void run_roomscene_selftest(StartupScene *scene) {
           && osr.objects[1].step_calls == 9
           && osr.objects[1].draw_calls == 9
           && osr.objects[1].draw_status == 4629420);
+}
+
+static void draw_room_view(const StartupScene *scene, OSScreenID screen) {
+    /* Room view origin/scale chosen to fit both TV (1280x720) and DRC
+       (854x480) without overlapping the text columns. */
+    const uint32_t ox = 520, oy = 60, scale = 3, size = 64;
+    for (uint32_t i = 0; i < scene->vis_count; i++) {
+        int64_t s = scene->vis[i].status;
+        uint32_t color = ((uint32_t)(s * 5) & 0xFF) << 24
+            | ((uint32_t)(s * 9) & 0xFF) << 16
+            | ((uint32_t)(s * 3) & 0xFF) << 8 | 0xFF;
+        uint32_t px = ox + (uint32_t)scene->vis[i].x * scale;
+        uint32_t py = oy + (uint32_t)scene->vis[i].y * scale;
+        for (uint32_t dy = 0; dy < size; dy++)
+            for (uint32_t dx = 0; dx < size; dx++)
+                OSScreenPutPixelEx(screen, px + dx, py + dy, color);
+    }
 }
 
 static void show_startup(const StartupScene *scene) {
@@ -283,6 +321,7 @@ static void show_startup(const StartupScene *scene) {
             OSScreenPutFontEx(screen, 2, 18, scene->scene_pass
                                 ? "Scene (OBJT-bound): PASS" : "Scene (OBJT-bound): FAIL");
             OSScreenPutFontEx(screen, 2, 20, "No game files loaded");
+            draw_room_view(scene, screen);
             DCFlushRange(buffers[i], sizes[i]);
             OSScreenFlipBuffersEx(screen);
         }
