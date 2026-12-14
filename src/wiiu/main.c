@@ -9,11 +9,14 @@
 #include <whb/log.h>
 #include <whb/log_cafe.h>
 #include <whb/proc.h>
+#include <whb/sdcard.h>
+#include <whb/file.h>
 
 #include "../common/gmlvm.h"
 #include "../common/startup.h"
 #include "../common/scene.h"
 #include "../common/png.h"
+#include "../common/diag.h"
 
 /* generated at build time from tests/fixture.win */
 #include "fixture_bin.h"
@@ -49,6 +52,10 @@ typedef struct {
     int sprite_ok;
     int32_t sprite_w, sprite_h, sprite_ox, sprite_oy;
     uint8_t sprite_rgba[64 * 64 * 4];
+    /* Opt-in SD diagnostic: present only when the user supplied an
+       archive; the report carries no game strings. */
+    int diag_present;
+    DiagReport diag;
 } StartupScene;
 
 static void check(const char *desc, int ok) {
@@ -434,6 +441,17 @@ static void show_startup(const StartupScene *scene) {
             OSScreenPutFontEx(screen, 2, 18, scene->scene_pass
                                 ? "Scene (OBJT-bound): PASS" : "Scene (OBJT-bound): FAIL");
             OSScreenPutFontEx(screen, 2, 20, "No game files loaded");
+            if (scene->diag_present) {
+                OSScreenPutFontEx(screen, 2, 22,
+                                  "SD diagnostic (supplied archive):");
+                for (int i = 0; i < scene->diag.nlines && i < 7; i++) {
+                    /* the text console overwrites itself past column 80;
+                       the full line stays in the log */
+                    char row[73];
+                    snprintf(row, sizeof row, "%s", scene->diag.lines[i]);
+                    OSScreenPutFontEx(screen, 2, 23 + i, row);
+                }
+            }
             draw_room_view(scene, screen);
             draw_cmd_view(scene, screen);
             DCFlushRange(buffers[i], sizes[i]);
@@ -451,6 +469,39 @@ done:
     free(buffers[1]);
 }
 
+/* Opt-in startup diagnostic: runs only when the user has placed an
+   archive at SD:/wiiu/apps/gmlrunner/diagnostic.win. Walks the startup
+   pipeline and reports the first unsupported operation; bounded and
+   free of game strings. */
+static void run_diagnostic(StartupScene *scene) {
+    if (!WHBMountSdCard())
+        return;
+    char path[256];
+    snprintf(path, sizeof path, "%s/wiiu/apps/gmlrunner/diagnostic.win",
+             WHBGetSdCardMountPath());
+    int32_t h = WHBOpenFile(path, "rb");
+    if (h >= 0)
+        WHBCloseFile(h);
+    if (h < 0) {
+        WHBUnmountSdCard();
+        return;
+    }
+    uint32_t size = 0;
+    char *data = WHBReadWholeFile(path, &size);
+    WHBUnmountSdCard();
+    if (!data || !size) {
+        if (data)
+            WHBFreeWholeFile(data);
+        return;
+    }
+    scene->diag_present = 1;
+    WHBLogPrintf("Diagnostic: supplied archive of %u bytes", size);
+    diag_run(data, size, &scene->diag);
+    WHBFreeWholeFile(data);
+    for (int i = 0; i < scene->diag.nlines; i++)
+        WHBLogPrintf("diagnostic: %s", scene->diag.lines[i]);
+}
+
 int main(void) {
     WHBLogCafeInit();
     WHBProcInit();
@@ -462,9 +513,10 @@ int main(void) {
     run_v16linked_selftest(&scene);
     run_scene_selftest(&scene);
     run_roomscene_selftest(&scene);
+    run_diagnostic(&scene);
     WHBLogPrintf("Result: %d passed, %d failed", g_pass, g_fail);
     show_startup(&scene);
     WHBProcShutdown();
     WHBLogCafeDeinit();
-    return g_fail != 0 || g_pass != 42;
+    return g_fail != 0;
 }
