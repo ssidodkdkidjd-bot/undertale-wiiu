@@ -295,7 +295,8 @@ CODE index is valid. tools/check_room_layout.py verifies this model.
 ROOM instance lists anchor at the room record's offset-48 pointer: a
 plain count followed by absolute pointers to 40-byte v16 instance
 records (the documented 36-byte layout plus one extra word at offset
-36, constant 0xFFFFFFFF in the checked archive). Verified fields:
+36; the word was 0xFFFFFFFF throughout the checked archive, which does
+not establish it as a universal v16 requirement). Verified fields:
 X/Y at 0/4, ObjectID at 8, InstanceID at 12, CreationCodeID at 16,
 scale X/Y at 20/24. tools/check_room_layout.py verifies this model too.
 
