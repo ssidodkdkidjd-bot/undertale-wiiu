@@ -618,7 +618,7 @@ def png_rgba(rows):
             + chunk_(b'IDAT', zlib.compress(raw)) + chunk_(b'IEND', b''))
 
 
-def build_scene():
+def build_scene(unresolved=False):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -628,7 +628,10 @@ def build_scene():
     2 end) and Draw subtypes (0 normal, 72 begin, 73 end) with the
     list order shuffled, so only subtype-aware dispatch reproduces the
     documented begin/normal/end execution order. Instance placements
-    live in the ROOM chunk (verified pointer-table layout). """
+    live in the ROOM chunk (verified pointer-table layout). One sprite
+    on a synthetic PNG page is bound through SPRT/TPAG/TXTR. With
+    unresolved=True, objA's Create also calls an unimplemented function,
+    for the startup diagnostic's first-unsupported-operation stop. """
     def chunk(tag, data):
         return struct.pack('<4sI', tag, len(data)) + data
 
@@ -682,7 +685,10 @@ def build_scene():
     builders = [A16(i) for i in range(14)]
     ac, ast, adr, bc, bst, bdr, cc = builders[:7]
     dcr, dbst, dst, dest, dbdr, ddr, dedr = builders[7:]
-    ac.pushi32(1); ac.pop(-1, 'a_count'); ac.pushi16(0); ac.ret()
+    ac.pushi32(1); ac.pop(-1, 'a_count')
+    if unresolved:
+        ac.pushi16(1); ac.call('audio_play_sound', 1); ac.popz()
+    ac.pushi16(0); ac.ret()
     ast.pushref(0xC3, -1, 'a_count'); ast.pushi32(1); ast.add()
     ast.pop(-1, 'a_count'); ast.pushi16(0); ast.ret()
     adr.pushi32(0x32C864)  # GML color (red in the low byte)
@@ -823,6 +829,8 @@ def build_scene():
     func_specs = [('draw_set_color', sites['draw_set_color']),
                   ('draw_rectangle', sites['draw_rectangle']),
                   ('draw_sprite', sites['draw_sprite'])]
+    if unresolved:
+        func_specs.append(('audio_play_sound', sites['audio_play_sound']))
     func_len = 4 + 12 * len(func_specs) + 4
     objt_abs = code_abs + len(code_body) + 8 + vari_len + 8 + func_len + 8
 
@@ -1067,6 +1075,7 @@ if __name__ == '__main__':
             else build_startup() if sys.argv[2:] == ["--startup"]
             else build_v16_linked() if sys.argv[2:] == ["--v16linked"]
             else build_scene() if sys.argv[2:] == ["--scene"]
+            else build_scene(unresolved=True) if sys.argv[2:] == ["--scene-unresolved"]
             else build())
     path = sys.argv[1] if len(sys.argv) > 1 else 'tests/fixture.win'
     with open(path, 'wb') as f:

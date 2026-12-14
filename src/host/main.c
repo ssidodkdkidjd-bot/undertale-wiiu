@@ -8,6 +8,7 @@
 #include "../common/gmlvm.h"
 #include "../common/startup.h"
 #include "../common/scene.h"
+#include "../common/diag.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
@@ -254,18 +255,35 @@ static int cmd_scene(DwFile *dw, const char *count, int room_mode,
     return 0;
 }
 
+static int cmd_diagnose(const void *data, size_t size) {
+    DiagReport rep;
+    diag_run(data, size, &rep);
+    for (int i = 0; i < rep.nlines; i++)
+        printf("diagnostic: %s\n", rep.lines[i]);
+    if (rep.stop_stage >= 0)
+        printf("diagnostic: first unsupported operation at stage %d\n",
+               rep.stop_stage);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: %s info|dis|call|startup|scene <file.win> [...]\n", argv[0]);
+        fprintf(stderr, "usage: %s info|dis|call|startup|scene|diagnose <file.win> [...]\n", argv[0]);
         return 2;
     }
     size_t size;
     uint8_t *buf = slurp(argv[2], &size);
     if (!buf) { perror("open"); return 1; }
+    /* diagnose opens the archive itself so a malformed file becomes a
+       stage-0 report instead of a hard failure */
+    if (strcmp(argv[1], "diagnose") == 0) {
+        int status = cmd_diagnose(buf, size);
+        free(buf);
+        return status;
+    }
     DwFile dw;
     int rc = dw_open(&dw, buf, size);
     if (rc) { fprintf(stderr, "dw_open failed: %d\n", rc); return 1; }
-
     if (strcmp(argv[1], "info") == 0)
         return cmd_info(&dw);
     if (strcmp(argv[1], "dis") == 0)

@@ -342,3 +342,21 @@ palette pages, and any of this against a shipped game. The scene
 fixture embeds one original 8x8 RGBA PNG; draw_sprite(s, subimg, x, y)
 blits it at (x - origin_x, y - origin_y) with the current color as a
 multiply tint, verified pixel-exact in Cemu.
+
+## Startup diagnostic (opt-in, local only)
+
+src/common/diag.c walks a supplied archive through the startup pipeline
+one stage at a time (open, link, room, placements, create, frames) and
+reports the first unsupported operation with a stage name and a
+sanitized reason, instead of silently stalling. Script and function
+names are game content, so error text passes through a filter that
+replaces quoted spans with [name withheld]; lines otherwise carry only
+stage names, counts and offsets. The host CLI exposes it as
+`gmlrun diagnose <file>`; the Aroma app runs it only when the user has
+placed an archive at SD:/wiiu/apps/gmlrunner/diagnostic.win and shows
+the same lines (truncated to the console width; the log keeps them
+whole). Nothing is uploaded: the report stays on the local screen and
+log. Verified against synthetic archives: a supported one completes 60
+frames, one whose Create calls an unimplemented function stops at the
+create stage with the name withheld, and one without a startup room
+stops at the room stage.

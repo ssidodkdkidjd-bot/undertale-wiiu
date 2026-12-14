@@ -98,6 +98,24 @@ check "scene: OBJT-bound create/step/draw dispatch over 41 frames" \
     "$(printf "scene: 3 objects\n  object 0: create=1 step=41 draw=41 codes=0/1/2 status=42\n  object 1: create=1 step=41 draw=41 codes=3/4/5 status=206\n  object 2: create=0 step=0 draw=0 codes=-1/-1/-1 status=0\n  draw commands (last frame): 6")" \
     "$(./gmlrun scene tests/fixture_scene.win 41)"
 
+python3 tests/gen_fixture.py tests/fixture_diag_unresolved.win --scene-unresolved
+
+check "diagnostic: supported synthetic archive completes 60 frames" \
+    "diagnostic: frames: 60 frames dispatched for 2 instances" \
+    "$(./gmlrun diagnose tests/fixture_scene.win | grep 'frames:')"
+
+check "diagnostic: unresolved call stops at the create stage" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_diag_unresolved.win | grep -c 'STOPPED at stage 4: create: instance 0 (object 0) failed: unresolved function \[name withheld\]')"
+
+check "diagnostic: report never carries game strings" \
+    "0" \
+    "$(./gmlrun diagnose tests/fixture_diag_unresolved.win | grep -c 'audio_play_sound')"
+
+check "diagnostic: archive without a startup room stops at room stage" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_v16linked.win | grep -c 'STOPPED at stage 2')"
+
 python3 tests/gen_fixture.py tests/fixture_startup.win --startup
 
 check "startup: two objects created, step+draw per object per frame" \

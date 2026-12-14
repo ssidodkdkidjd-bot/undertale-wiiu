@@ -2,22 +2,18 @@
 
 #include <stdio.h>
 
-/* Documented GameMaker draw API surface, minimal: draw_set_color and
-   draw_rectangle. Commands are recorded during the Draw phase and the
-   list is cleared at each frame boundary, like a frame buffer; after a
-   run it holds the last frame's commands for the host to replay. */
-typedef struct {
-    SceneDrawCmd *cmds;
-    uint32_t *count;
-    uint32_t *dropped;
-    uint32_t color;
-} DrawSink;
+/* Documented GameMaker draw API surface, minimal: draw_set_color,
+   draw_rectangle and draw_sprite. Commands are recorded during the Draw
+   phase and the list is cleared at each frame boundary, like a frame
+   buffer; after a run it holds the last frame's commands for the host
+   to replay. */
+typedef SceneDrawSink DrawSink;
 
 static int bn_set_color(Vm *vm, const VmVal *args, int argc, VmVal *ret,
                         void *ctx) {
     DrawSink *s = ctx;
     if (argc >= 1) s->color = (uint32_t)vm_to_int(vm, args[0]);
-    if (*s->count < SCENE_DRAW_CMDS_MAX) {
+    if (*s->count < s->cap) {
         SceneDrawCmd *c = &s->cmds[*s->count];
         memset(c, 0, sizeof *c);
         c->op = SCENE_DRAW_SET_COLOR;
@@ -33,7 +29,7 @@ static int bn_set_color(Vm *vm, const VmVal *args, int argc, VmVal *ret,
 static int bn_sprite(Vm *vm, const VmVal *args, int argc, VmVal *ret,
                      void *ctx) {
     DrawSink *s = ctx;
-    if (*s->count < SCENE_DRAW_CMDS_MAX) {
+    if (*s->count < s->cap) {
         SceneDrawCmd *c = &s->cmds[*s->count];
         memset(c, 0, sizeof *c);
         c->op = SCENE_DRAW_SPRITE;
@@ -51,7 +47,7 @@ static int bn_sprite(Vm *vm, const VmVal *args, int argc, VmVal *ret,
 static int bn_rectangle(Vm *vm, const VmVal *args, int argc, VmVal *ret,
                         void *ctx) {
     DrawSink *s = ctx;
-    if (*s->count < SCENE_DRAW_CMDS_MAX) {
+    if (*s->count < s->cap) {
         SceneDrawCmd *c = &s->cmds[*s->count];
         c->op = SCENE_DRAW_RECT;
         c->color = s->color;
@@ -63,6 +59,13 @@ static int bn_rectangle(Vm *vm, const VmVal *args, int argc, VmVal *ret,
     }
     *ret = vm_int(0);
     return 0;
+}
+
+int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink) {
+    return vm_register_builtin(vm, "draw_set_color", 1, bn_set_color, sink)
+        || vm_register_builtin(vm, "draw_rectangle", 5, bn_rectangle, sink)
+        || vm_register_builtin(vm, "draw_sprite", 4, bn_sprite, sink)
+            ? -1 : 0;
 }
 
 static int place_explicit(const ScenePlan *plan, SceneResult *out) {
@@ -106,11 +109,9 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
     Vm *vm = vm_create(dw);
     if (!vm) return -1;
     int rc = -1;
-    DrawSink sink = { out->draw_cmds, &out->draw_cmd_count,
-                      &out->draw_cmds_dropped, 0 };
-    if (vm_register_builtin(vm, "draw_set_color", 1, bn_set_color, &sink)
-        || vm_register_builtin(vm, "draw_rectangle", 5, bn_rectangle, &sink)
-        || vm_register_builtin(vm, "draw_sprite", 4, bn_sprite, &sink))
+    DrawSink sink = { out->draw_cmds, SCENE_DRAW_CMDS_MAX,
+                      &out->draw_cmd_count, &out->draw_cmds_dropped, 0 };
+    if (scene_register_draw_builtins(vm, &sink))
         goto done;
     if (vm_link(vm)) goto done;
     int n;

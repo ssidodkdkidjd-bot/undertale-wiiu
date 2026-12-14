@@ -32,6 +32,7 @@ add_executable(gmlrunner
     ${CMAKE_SOURCE_DIR}/../common/startup.c
     ${CMAKE_SOURCE_DIR}/../common/scene.c
     ${CMAKE_SOURCE_DIR}/../common/png.c
+    ${CMAKE_SOURCE_DIR}/../common/diag.c
     ${CMAKE_CURRENT_BINARY_DIR}/fixture_bin.h
     ${CMAKE_CURRENT_BINARY_DIR}/fixture_v16_bin.h
     ${CMAKE_CURRENT_BINARY_DIR}/fixture_startup_bin.h
