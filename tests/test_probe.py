@@ -76,5 +76,37 @@ class MetadataProbeTests(unittest.TestCase):
                 self.assertTrue(result.stderr.startswith('probe: '), result.stderr)
 
 
+class CodeLayoutTests(unittest.TestCase):
+    def check_entry(self, version, relative, wanted):
+        # Independently assembled: bytecode precedes its own record.
+        gen8 = bytearray(104)
+        gen8[1] = version
+        code_start = 8 + 8 + len(gen8) + 8
+        record = code_start + 12
+        name = record + 20 + 8 + 4
+        code = (struct.pack('<2I', 1, record) + b'\0' * 4
+                + struct.pack('<IIHHiI', name, 4, 2, 0x8003, relative, 4))
+        raw = archive(chunk(b'GEN8', gen8), chunk(b'CODE', code),
+                      chunk(b'STRG', b'\0' * 4 + b'test\0'))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'layout.win'
+            path.write_bytes(raw)
+            output = subprocess.check_output(
+                [str(PROBE.parents[1] / 'gmlrun'), 'info', str(path)],
+                text=True, timeout=5)
+        rows = [line.strip() for line in output.splitlines()
+                if line.startswith('  [0]')]
+        self.assertEqual(rows, wanted)
+
+    def test_signed_offset_and_masked_argument_count(self):
+        self.check_entry(15, -16, ['[0] test len=4 locals=2 args=3 code@0x000088'])
+
+    def test_out_of_chunk_offset_is_not_used(self):
+        self.check_entry(15, -200, [])
+
+    def test_unknown_bytecode_version_is_not_guessed(self):
+        self.check_entry(99, -16, [])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
