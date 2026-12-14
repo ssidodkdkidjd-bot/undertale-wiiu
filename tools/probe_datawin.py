@@ -2,7 +2,7 @@
 """Read local GameMaker data.win metadata only; no assets or code are decoded.
 
 Usage: python3 tools/probe_datawin.py /path/to/data.win
-The output contains numeric version fields and CODE chunk presence/size only.
+By default prints version and CODE size; --room-index reads numeric ROOM metadata.
 A reported version is not a claim that this runner can execute the game.
 GEN8 layout reference:
 https://reverseengineering.wiki/index.php/Fact:GameMaker_data_file/struct/GEN8_chunk_header_fields
@@ -22,7 +22,7 @@ def read_exact(stream, size):
     return value
 
 
-def probe(stream):
+def probe(stream, room_index=None):
     info = os.fstat(stream.fileno())
     if not stat.S_ISREG(info.st_mode):
         raise ValueError('expected a regular local file')
@@ -33,6 +33,7 @@ def probe(stream):
     offset = 8
     metadata = None
     code_bytes = None
+    room = None
     for _ in range(4096):
         if offset == end:
             break
@@ -51,6 +52,10 @@ def probe(stream):
                 'bytecode_version': prefix[1],
                 'ide_version': '.'.join(map(str, struct.unpack_from('<4I', prefix, 44))),
             }
+        elif tag == b'ROOM' and room_index is not None:
+            if room is not None:
+                raise ValueError('duplicate ROOM chunk')
+            room = (offset, size)
         elif tag == b'CODE':
             if code_bytes is not None:
                 raise ValueError('duplicate CODE chunk')
@@ -61,19 +66,47 @@ def probe(stream):
     if metadata is None:
         raise ValueError('missing GEN8 chunk')
     metadata['code_chunk_bytes'] = code_bytes
-    return metadata
+    if room_index is None:
+        return metadata
+    if metadata['bytecode_version'] not in (15, 16) or not metadata['ide_version'].startswith('1.'):
+        raise ValueError('ROOM metadata inspection is limited to GameMaker Studio 1.x WAD15/16')
+    if room is None:
+        raise ValueError('missing ROOM chunk')
+    return probe_room(stream, *room, room_index)
+
+
+def probe_room(stream, start, size, index):
+    # GMS 1.x ROOM is an absolute pointer table. Its fixed record prefix
+    # starts with the name and caption references, then width, height, speed.
+    # https://tomat.dev/undertale/unpacking-corrected
+    if size < 4:
+        raise ValueError('short ROOM count')
+    stream.seek(start)
+    count, = struct.unpack('<I', read_exact(stream, 4))
+    if count > (size - 4) // 4:
+        raise ValueError('ROOM pointer table exceeds chunk')
+    if not 0 <= index < count:
+        raise ValueError('ROOM index out of range')
+    stream.seek(start + 4 + 4 * index)
+    rec, = struct.unpack('<I', read_exact(stream, 4))
+    if not start + 4 + 4 * count <= rec <= start + size - 20:
+        raise ValueError('ROOM record prefix exceeds chunk')
+    stream.seek(rec + 8)
+    width, height, speed = struct.unpack('<3I', read_exact(stream, 12))
+    return dict(room_index=index, room_count=count, width=width, height=height, speed=speed)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('data_win')
+    parser.add_argument('--room-index', type=int, help='Inspect a ROOM table index (not startup order)')
     args = parser.parse_args()
     try:
         # Nonblocking open lets the regular-file check reject pipes promptly.
         fd = os.open(args.data_win, os.O_RDONLY | getattr(os, 'O_BINARY', 0)
                      | getattr(os, 'O_NONBLOCK', 0))
         with os.fdopen(fd, 'rb') as stream:
-            print(json.dumps(probe(stream), sort_keys=True))
+            print(json.dumps(probe(stream, args.room_index), sort_keys=True))
     except (OSError, ValueError) as exc:
         print(f'probe: {exc}', file=sys.stderr)
         return 1
