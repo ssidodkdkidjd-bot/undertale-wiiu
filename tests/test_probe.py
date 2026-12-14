@@ -131,7 +131,7 @@ class CodeLayoutTests(unittest.TestCase):
         self.assertIn('[0] test len=4', inspected)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, '')
-        self.assertIn('VM accepts v15 or reference-free v16 only', result.stderr)
+        self.assertIn('VM accepts v15 or v16 only', result.stderr)
 
 
 class StringLiteralTests(unittest.TestCase):
@@ -324,8 +324,6 @@ class InstructionBoundaryTests(unittest.TestCase):
 
     def test_v16_does_not_run_linked_code(self):
         for result, message in [
-            (self.run_code(0x9D000000, version=16, definitions=True),
-             'v16 reference tables are not supported for execution'),
             (self.run_code(0xD9000000, 0, 0x9D000000, version=16),
              'instruction outside the reference-free v16 subset'),
             (self.run_code(0x45000000, 0, 0x9D000000, version=16),
@@ -335,6 +333,22 @@ class InstructionBoundaryTests(unittest.TestCase):
         ]:
             self.assertEqual(result.returncode, 1)
             self.assertIn(message, result.stderr)
+
+    def test_v16_with_tables_links_and_runs(self):
+        # A v16 file with definition tables links; reference-free code runs.
+        result = self.run_code(0x9D000000, version=16, definitions=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # A call whose chain never registered the site fails explicitly.
+        result = self.run_code(0xD9000000, 0, 0x9D000000, version=16,
+                               definitions=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('unlinked call site', result.stderr)
+        # pushloc is rejected with an explicit locals message.
+        result = self.run_code(0xC1F90500, 0, 0x9D000000, version=16,
+                               definitions=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('v16 locals via CodeLocals are not supported',
+                      result.stderr)
 
 
 class RoomMetadataTests(unittest.TestCase):
