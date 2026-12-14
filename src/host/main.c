@@ -2,8 +2,11 @@
    Usage:
      gmlrun info <file.win>            - FORM/GEN8/STRG/CODE summary
      gmlrun dis <file.win> [index]     - disassemble code entries (subset)
-     gmlrun call <file.win> <name> [args...] - run a script (numeric args) */
+     gmlrun call <file.win> <name> [args...] - run a script (numeric args)
+     gmlrun startup <file.win> <frames> - run the synthetic Create/Step/Draw
+         startup loop; the room order below is explicit harness input */
 #include "../common/gmlvm.h"
+#include "../common/startup.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -151,6 +154,21 @@ static int cmd_dis(DwFile *dw, long only) {
     return 0;
 }
 
+static int cmd_startup(DwFile *dw, long frames) {
+    /* Explicit startup order: harness input, not GEN8 room order. */
+    StartupRoom rooms[] = {{"boot", "boot_Create", "boot_Step", "boot_Draw"}};
+    StartupPlan plan = {rooms, 1, (uint32_t)frames};
+    StartupResult sr;
+    if (startup_run(dw, &plan, &sr)) {
+        fprintf(stderr, "startup failed\n");
+        return 1;
+    }
+    printf("room '%s': create=%u step=%u draw=%u counter=%lld status=%lld\n",
+           sr.room, sr.create_calls, sr.step_calls, sr.draw_calls,
+           (long long)sr.counter, (long long)sr.draw_status);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
         fprintf(stderr, "usage: %s info|dis|call <file.win> [...]\n", argv[0]);
@@ -167,6 +185,8 @@ int main(int argc, char **argv) {
         return cmd_info(&dw);
     if (strcmp(argv[1], "dis") == 0)
         return cmd_dis(&dw, argc > 3 ? atol(argv[3]) : -1);
+    if (strcmp(argv[1], "startup") == 0 && argc > 3)
+        return cmd_startup(&dw, atol(argv[3]));
     if (strcmp(argv[1], "call") == 0 && argc > 3) {
         Vm *vm = vm_create(&dw);
         if (vm_link(vm)) {
