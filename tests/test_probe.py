@@ -180,5 +180,38 @@ class StringLiteralTests(unittest.TestCase):
                 self.assertIn('pushcst <invalid string index>', dis)
 
 
+class DefinitionTableTests(unittest.TestCase):
+    def test_counted_functions_skip_local_metadata(self):
+        gen8 = bytearray(104)
+        gen8[1] = 15
+        # A single VARI entry, one FUNC entry, and a distinct CodeLocals row.
+        name = 8 + 112 + 12 + 40 + 36 + 8 + 8
+        vari = struct.pack('<8I', 87, 87, 91, name, 0, 7, 0, 0)
+        func = struct.pack('<7I', 1, name, 0, 0, 1, 0, name)
+        chunks = [chunk(b'GEN8', gen8), chunk(b'CODE', bytes(4)),
+                  chunk(b'VARI', vari), chunk(b'FUNC', func),
+                  chunk(b'STRG', struct.pack('<2I', 0, 4) + b'name\0')]
+        runner = str(PROBE.parents[1] / 'gmlrun')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'defs.win'
+            path.write_bytes(archive(*chunks))
+            output = subprocess.check_output([runner, 'info', str(path)],
+                                             text=True, timeout=5)
+            self.assertIn('VARI: 1 definitions', output)
+            self.assertIn('[0] name occurrences=0', output)
+            self.assertIn('FUNC[0] name occurrences=0', output)
+            self.assertNotIn('FUNC[1]', output)
+            for index, replacement in ((2, chunk(b'VARI', bytes(13))),
+                                       (3, chunk(b'FUNC', struct.pack('<I', 9)))):
+                with self.subTest(chunk=index):
+                    broken = chunks.copy()
+                    broken[index] = replacement
+                    path.write_bytes(archive(*broken))
+                    result = subprocess.run([runner, 'info', str(path)],
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn('dw_open failed', result.stderr)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

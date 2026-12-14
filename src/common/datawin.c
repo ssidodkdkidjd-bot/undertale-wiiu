@@ -88,19 +88,24 @@ static int dw_parse_code(DwFile *dw) {
 }
 
 static int dw_parse_vari_func(DwFile *dw) {
-    const Buf *b = &dw->file;
+    if (dw->code_version != 15)
+        return 0;
     const DwChunk *v = dw_chunk(dw, "VARI");
-    if (v && v->size >= 4) {
-        dw->vari_count = bk_u32(b, v->offset);
-        dw->vari_list_off = v->offset + 4;
-        if (!bk_in(b, dw->vari_list_off, dw->vari_count * 4u))
-            return -1;
+    if (v && v->size) {
+        if (v->size < 12 || (v->size - 12u) % 20u)
+            return -4;
+        dw->vari_list_off = v->offset + 12u;
+        dw->vari_count = (v->size - 12u) / 20u;
     }
     const DwChunk *f = dw_chunk(dw, "FUNC");
-    if (f && f->size >= 12) {
-        dw->func_content_off = f->offset;
-        dw->func_content_size = f->size;
-        dw->func_count = f->size / 12; /* best case; dw_func_def bounds-checks */
+    if (f && f->size) {
+        if (f->size < 4)
+            return -5;
+        const uint32_t count = bk_u32(&dw->file, f->offset);
+        if (count > (f->size - 4u) / 12u)
+            return -5;
+        dw->func_content_off = f->offset + 4u;
+        dw->func_count = count;
     }
     return 0;
 }
@@ -121,8 +126,7 @@ int dw_open(DwFile *dw, const void *data, size_t size) {
     dw_parse_gen8(dw);
     dw_parse_strg(dw);
     dw_parse_code(dw);
-    dw_parse_vari_func(dw);
-    return 0;
+    return dw_parse_vari_func(dw);
 }
 
 const char *dw_str(const DwFile *dw, uint32_t str_ptr) {
@@ -192,7 +196,7 @@ int dw_vari_def(const DwFile *dw, uint32_t index, DwRefDef *out) {
     if (index >= dw->vari_count)
         return -1;
     const Buf *b = &dw->file;
-    uint32_t e = bk_u32(b, dw->vari_list_off + index * 4);
+    uint32_t e = dw->vari_list_off + index * 20u;
     if (!bk_in(b, e, 20))
         return -2;
     out->name = bk_u32(b, e);
@@ -203,10 +207,9 @@ int dw_vari_def(const DwFile *dw, uint32_t index, DwRefDef *out) {
 
 int dw_func_def(const DwFile *dw, uint32_t index, DwRefDef *out) {
     const Buf *b = &dw->file;
-    uint32_t e = dw->func_content_off + index * 12;
-    if (!dw->func_content_size || !bk_in(b, e, 12) ||
-        e + 12 > dw->func_content_off + dw->func_content_size)
+    if (index >= dw->func_count)
         return -1;
+    uint32_t e = dw->func_content_off + index * 12u;
     uint32_t name = bk_u32(b, e);
     if (!dw_str(dw, name))
         return -1;

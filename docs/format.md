@@ -94,18 +94,22 @@ The bytecode may precede the record. The signed displacement is relative to the 
 
 The VM resolves variables and functions at load time through occurrence chains.
 
-VARI (bytecode 15): pointer list of variable definitions:
-    u32 -> name (string)
-    u32 ??? (type info)
-    u32 ??? (instance info)
-    u32 occurrences
-    u32 first_address          # absolute address of the FIRST instruction's
-                               # reference block (block 2 of the push/pop/call)
+VARI (bytecode 15): three u32 header counts, then 20-byte records through
+chunk end. The header counts describe variable IDs, not the number of records.
+Each record is a name pointer, an instance type, a variable ID, an occurrence
+count, and a first-instruction address.
 
-FUNC (bytecode 15): flat list read until chunk end (no count):
-    u32 -> name (string)
-    u32 occurrences
-    u32 first_address
+FUNC (bytecode 15): u32 function count, then 12-byte records consisting of a
+name pointer, an occurrence count, and a first-instruction address. A separate
+counted CodeLocals table follows. The reader stops at the counted function list
+and does not parse the locals table yet.
+
+References: [VARI and FUNC layouts](https://reverseengineering.wiki/index.php/Fact:GameMaker_data_file/struct/VARI_and_FUNC_layouts_by_bytecode)
+and [bytecode differences](https://github.com/UnderminersTeam/UndertaleModTool/wiki/Bytecode-version-differences).
+
+The VM and fixture still use a provisional occurrence-chain representation;
+the documented first address points to the instruction header, not its operand.
+The notes below describe current fixture behavior, not real-file compatibility.
 
 Chain walking: at each referenced instruction, the reference block is
     u8 variable_type + u24 next_occurrence_offset (in 4-byte blocks, signed)
