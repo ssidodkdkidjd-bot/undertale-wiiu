@@ -226,6 +226,19 @@ int dw_room_instance(const DwFile *dw, const DwRoomDef *room, uint32_t index,
     return 0;
 }
 
+static int event_code_at(const DwFile *dw, uint32_t event) {
+    const Buf *b = &dw->file;
+    if (!bk_in(b, event, 12) || !bk_u32(b, event + 4))
+        return -1;
+    uint32_t action = bk_u32(b, event + 8);
+    if (!bk_in(b, action, 56))
+        return -1;
+    int32_t code_id = bk_i32(b, action + 32);
+    if (code_id < 0 || code_id >= (int32_t)dw->code_count)
+        return -1;
+    return code_id;
+}
+
 int dw_objt_event_code(const DwFile *dw, const DwObjDef *obj,
                        uint32_t event_type) {
     const Buf *b = &dw->file;
@@ -236,16 +249,29 @@ int dw_objt_event_code(const DwFile *dw, const DwObjDef *obj,
     uint32_t list = bk_u32(b, obj->events_off + 4 + 4 * event_type);
     if (!bk_in(b, list, 8) || !bk_u32(b, list))
         return -1;
-    uint32_t event = bk_u32(b, list + 4);
-    if (!bk_in(b, event, 12) || !bk_u32(b, event + 4))
+    return event_code_at(dw, bk_u32(b, list + 4));
+}
+
+int dw_objt_event_code_subtype(const DwFile *dw, const DwObjDef *obj,
+                               uint32_t event_type, uint32_t subtype) {
+    const Buf *b = &dw->file;
+    if (event_type >= 13 || !bk_in(b, obj->events_off, 4 + 4 * event_type + 4))
         return -1;
-    uint32_t action = bk_u32(b, event + 8);
-    if (!bk_in(b, action, 56))
+    if (bk_u32(b, obj->events_off) != 13u)
         return -1;
-    int32_t code_id = bk_i32(b, action + 32);
-    if (code_id < 0 || code_id >= (int32_t)dw->code_count)
+    uint32_t list = bk_u32(b, obj->events_off + 4 + 4 * event_type);
+    if (!bk_in(b, list, 4))
         return -1;
-    return code_id;
+    uint32_t n = bk_u32(b, list);
+    const DwChunk *oj = dw_chunk(dw, "OBJT");
+    if (!oj || n > (oj->offset + oj->size - list - 4u) / 4u)
+        return -1;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t event = bk_u32(b, list + 4 + 4 * i);
+        if (bk_in(b, event, 4) && bk_u32(b, event) == subtype)
+            return event_code_at(dw, event);
+    }
+    return -1;
 }
 
 int dw_codelocals_def(const DwFile *dw, uint32_t index, DwCodeLocals *out) {
