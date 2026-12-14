@@ -167,15 +167,16 @@ def build():
     code_body = bytearray(code_hdr + 20 * ncode + len(add.buf) + len(main.buf))
     struct.pack_into('<I', code_body, 0, ncode)
 
-    # VARI: 3 entries, 20 bytes each, pointer list
+    # VARI: three header counts, then fixed-size records
     varnames = ['argument0', 'argument1', 'g_x']
     nvari = len(varnames)
-    vari_body = bytearray(4 + 4 * nvari + 20 * nvari)
-    struct.pack_into('<I', vari_body, 0, nvari)
+    vari_body = bytearray(12 + 20 * nvari)
+    struct.pack_into('<III', vari_body, 0, 1, 1, 0)
 
-    # FUNC: flat 12-byte records
+    # FUNC: count, 12-byte records, then an empty locals table
     funcnames = ['gml_Script_add', 'gml_Script_main']
-    func_body = bytearray(12 * len(funcnames))
+    func_body = bytearray(8 + 12 * len(funcnames))
+    struct.pack_into('<I', func_body, 0, len(funcnames))
 
     # STRG: pointer list + length-prefixed strings
     strg_body = bytearray()
@@ -258,12 +259,10 @@ def build():
         patch_chains(code_body, bc, asm.func_sites)
 
     # VARI entries
-    vari_abs = chunk_offsets[b'VARI']
     for i, name in enumerate(varnames):
         sites = sorted([add.base + a for a in add.var_sites.get(name, [])] +
                        [main.base + a for a in main.var_sites.get(name, [])])
-        e = 4 + 4 * nvari + 20 * i
-        struct.pack_into('<I', vari_body, 4 + 4 * i, vari_abs + e)
+        e = 12 + 20 * i
         struct.pack_into('<I', vari_body, e, sidx[name])
         struct.pack_into('<II', vari_body, e + 4, 0, 0)
         struct.pack_into('<I', vari_body, e + 12, len(sites))
@@ -273,9 +272,9 @@ def build():
     for i, name in enumerate(funcnames):
         sites = sorted([add.base + a for a in add.func_sites.get(name, [])] +
                        [main.base + a for a in main.func_sites.get(name, [])])
-        struct.pack_into('<I', func_body, 12 * i, sidx[name])
-        struct.pack_into('<I', func_body, 12 * i + 4, len(sites))
-        struct.pack_into('<I', func_body, 12 * i + 8, sites[0] if sites else 0)
+        struct.pack_into('<I', func_body, 4 + 12 * i, sidx[name])
+        struct.pack_into('<I', func_body, 4 + 12 * i + 4, len(sites))
+        struct.pack_into('<I', func_body, 4 + 12 * i + 8, sites[0] if sites else 0)
 
     out = bytearray()
     body = b''.join(chunk(n, b) for n, b in chunks)
