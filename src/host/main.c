@@ -49,6 +49,8 @@ static int cmd_info(DwFile *dw) {
                    ce.arguments_count, ce.code_offset);
     }
     printf("VARI: %u definitions\n", dw->vari_count);
+    if (dw->codelocals_count)
+        printf("CodeLocals: %u records\n", dw->codelocals_count);
     for (uint32_t i = 0; i < dw->vari_count; i++) {
         DwRefDef rd;
         if (dw_vari_def(dw, i, &rd) == 0)
