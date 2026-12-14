@@ -388,6 +388,186 @@ def build_v16():
                  + chunk(b'STRG', bytes(strg_body)))
 
 
+def build_v16_linked():
+    """Assemble a v16 fixture WITH VARI/FUNC tables in the verified encoding.
+
+    Reference instructions are two blocks: block1 (instance, type, opcode)
+    and block2 = [next-occurrence offset as signed i24 in BYTES from the
+    instruction start][reference type byte]. Chains are count-controlled;
+    the final next value is stale and must be ignored. g_x's chain starts at
+    its highest-address site and links backwards, exercising negative
+    displacements, and its final link points out of bounds on purpose.
+    Encoding verified on a real v16 file (204k sites, 100% consistent);
+    see docs/format.md.
+    """
+    def chunk(tag, data):
+        return struct.pack('<4sI', tag, len(data)) + data
+
+    NORMAL = 0xA0
+    sites = {}
+
+    class A16:
+        def __init__(self, index):
+            self.index = index
+            self.buf = bytearray()
+
+        def _site(self, name):
+            sites.setdefault(name, []).append((self.index, len(self.buf)))
+
+        def pushi16(self, v):
+            self.buf += bytes((v & 0xFF, (v >> 8) & 0xFF, 15, 0x84))
+
+        def pushi32(self, v):
+            self.buf += bytes((0, 0, 2, 0xC0)) + struct.pack('<i', v)
+
+        def add(self):
+            self.buf += bytes((0, 0, 0x22, 0x0C))
+
+        def ret(self, t=2):
+            self.buf += bytes((0, 0, t, 0x9C))
+
+        def popz(self):
+            self.buf += bytes((0, 0, 2, 0x9E))
+
+        def call(self, name):
+            self._site(name)
+            self.buf += bytes((0, 0, 2, 0xD9)) + b'\0\0\0\0'
+
+        def pushref(self, op, inst, name, rtype=NORMAL):
+            self._site(name)
+            self.buf += bytes((inst & 0xFF, (inst >> 8) & 0xFF, 5, op))
+            self.buf += bytes((0, 0, 0, rtype))
+
+        def pop(self, inst, name, rtype=NORMAL):
+            self._site(name)
+            self.buf += bytes((2 | 5 << 4, inst & 0xFF, (inst >> 8) & 0xFF, 0x45))
+            self.buf += bytes((0, 0, 0, rtype))
+
+    builders = []
+    for i in range(7):
+        builders.append(A16(i))
+    inc, f1, f2, main, selfvar, badtype, local = builders
+
+    inc.pushref(0xC2, -5, 'g_x')
+    inc.pushi32(1)
+    inc.add()
+    inc.pop(-5, 'g_x')
+    inc.pushi16(0)
+    inc.ret()
+
+    f1.call('gml_Script_f2')
+    f1.pushi32(1)
+    f1.add()
+    f1.ret()
+
+    f2.pushi16(7)
+    f2.ret()
+
+    main.call('gml_Script_f1')
+    main.popz()
+    main.call('gml_Script_inc')
+    main.popz()
+    main.call('gml_Script_inc')
+    main.popz()
+    main.pushref(0xC2, -5, 'g_x')
+    main.ret()
+
+    selfvar.pushi32(42)
+    selfvar.pop(-1, 'myvar')
+    selfvar.pushref(0xC3, -1, 'myvar')
+    selfvar.ret()
+
+    badtype.pushref(0xC3, -1, 'g_arr', rtype=0x80)
+    badtype.ret()
+
+    local.pushref(0xC1, -7, 'l_tmp')
+    local.ret()
+
+    names = ['gml_Script_inc', 'gml_Script_f1', 'gml_Script_f2', 'v16_main',
+             'v16_selfvar', 'v16_badtype', 'v16_local']
+    var_specs = [  # name, instance_type, var_id, chain order (entry, buf off)
+        ('g_x', -5, 0, [sites['g_x'][2], sites['g_x'][0], sites['g_x'][1]]),
+        ('myvar', -1, 1, sites['myvar']),
+        ('g_arr', -5, 2, sites['g_arr']),
+        ('l_tmp', -7, 0, sites['l_tmp']),
+    ]
+    func_specs = [  # name, chain order
+        ('gml_Script_f1', sites['gml_Script_f1']),
+        ('gml_Script_f2', sites['gml_Script_f2']),
+        ('gml_Script_inc', sites['gml_Script_inc']),
+    ]
+    stale_link = {'g_x': 0x7FFF00}  # final next: nonzero, out of bounds
+
+    gen8 = bytearray(104)
+    gen8[1] = 16
+    code_abs = 8 + 8 + len(gen8) + 8
+    ncode = len(builders)
+    code_hdr = 4 + 4 * ncode
+    bc_start = code_hdr + 20 * ncode
+    code_body = bytearray(bc_start + sum(len(b.buf) for b in builders))
+    struct.pack_into('<I', code_body, 0, ncode)
+    bases = {}
+    bc = bc_start
+    for i, b in enumerate(builders):
+        rec = code_hdr + 20 * i
+        struct.pack_into('<I', code_body, 4 + 4 * i, code_abs + rec)
+        struct.pack_into('<I', code_body, rec + 4, len(b.buf))
+        struct.pack_into('<HH', code_body, rec + 8, 0, 0)
+        struct.pack_into('<i', code_body, rec + 12, bc - rec - 12)
+        code_body[bc:bc + len(b.buf)] = b.buf
+        bases[i] = code_abs + bc
+        bc += len(b.buf)
+
+    def patch_chain(chain, rtype, stale=0):
+        addrs = [bases[e] + off for e, off in chain]
+        for i, a in enumerate(addrs):
+            last = i + 1 == len(addrs)
+            nxt = stale if last else addrs[i + 1] - a
+            rel = a - code_abs
+            code_body[rel + 4:rel + 7] = struct.pack('<i', nxt)[0:3]
+            code_body[rel + 7] = rtype
+        return addrs[0], len(addrs)
+
+    # STRG (VARI and FUNC chunks sit between CODE and STRG in the FORM)
+    vari_len = 12 + 20 * len(var_specs)
+    func_len = 4 + 12 * len(func_specs) + 4
+    strg_abs = code_abs + len(code_body) + 8 + vari_len + 8 + func_len + 8
+    all_names = list(dict.fromkeys(
+        names + [v[0] for v in var_specs] + [f[0] for f in func_specs]))
+    strg_body = bytearray(struct.pack('<I', len(all_names)))
+    strg_body += b'\0' * (4 * len(all_names))
+    chars = strg_abs + 4 + 4 * len(all_names)
+    name_ptr = {}
+    for i, n in enumerate(all_names):
+        b = n.encode()
+        struct.pack_into('<I', strg_body, 4 + 4 * i, chars)
+        strg_body += struct.pack('<I', len(b)) + b + b'\0'
+        name_ptr[n] = chars + 4
+        chars += 4 + len(b) + 1
+    for i, b in enumerate(builders):
+        rec = code_hdr + 20 * i
+        struct.pack_into('<I', code_body, rec, name_ptr[names[i]])
+
+    # VARI
+    vari_body = bytearray(struct.pack('<3I', 2, 2, 0))
+    for name, itype, varid, chain in var_specs:
+        rtype = 0x80 if name == 'g_arr' else NORMAL
+        first, occ = patch_chain(chain, rtype, stale_link.get(name, 0))
+        vari_body += struct.pack('<IiiII', name_ptr[name], itype, varid, occ, first)
+    # FUNC (+ empty CodeLocals list)
+    func_body = bytearray(struct.pack('<I', len(func_specs)))
+    for name, chain in func_specs:
+        first, occ = patch_chain(chain, 0)
+        func_body += struct.pack('<3I', name_ptr[name], occ, first)
+    func_body += struct.pack('<I', 0)
+
+    return chunk(b'FORM', chunk(b'GEN8', gen8)
+                 + chunk(b'CODE', bytes(code_body))
+                 + chunk(b'VARI', bytes(vari_body))
+                 + chunk(b'FUNC', bytes(func_body))
+                 + chunk(b'STRG', bytes(strg_body)))
+
+
 def build_startup():
     """Assemble a synthetic v16 Create/Step/Draw startup fixture.
 
@@ -490,6 +670,7 @@ def build_startup():
 if __name__ == '__main__':
     data = (build_v16() if sys.argv[2:] == ["--v16"]
             else build_startup() if sys.argv[2:] == ["--startup"]
+            else build_v16_linked() if sys.argv[2:] == ["--v16linked"]
             else build())
     path = sys.argv[1] if len(sys.argv) > 1 else 'tests/fixture.win'
     with open(path, 'wb') as f:

@@ -93,7 +93,8 @@ def collect_chains(buf, chunks):
             e = off + 12 + 20 * i
             first = u32(buf, e + 16)
             if first:
-                chains.append((u32(buf, e + 12), first))
+                chains.append(('VARI', struct.unpack_from('<i', buf, e + 4)[0],
+                               u32(buf, e + 12), first))
     if b'FUNC' in chunks:
         off, size = chunks[b'FUNC']
         if size < 4:
@@ -105,8 +106,32 @@ def collect_chains(buf, chunks):
             e = off + 4 + 12 * i
             first = u32(buf, e + 8)
             if first:
-                chains.append((u32(buf, e + 4), first))
+                chains.append(('FUNC', 0, u32(buf, e + 4), first))
     return code_off, code_size, vari_records, func_records, chains
+
+
+def walk_chain16(buf, code_off, code_size, kind, occurrences, first):
+    """Walk one v16 chain with the verified encoding (docs/format.md):
+    instruction-start anchor, next offset as signed i24 in BYTES at
+    block2+0, exactly `occurrences` sites; the final next is stale.
+    Returns (sites_consistent, sites_total, clean)."""
+    a = first
+    sites_ok = 0
+    want_ops = (0xD9,) if kind == 'FUNC' else (0x45, 0xC0, 0xC1, 0xC2, 0xC3)
+    for step in range(occurrences):
+        if a % 4 or not 0 <= a < len(buf) - 7:
+            return sites_ok, step, False
+        op = u32(buf, a) >> 24
+        if not (code_off <= a < code_off + code_size) or op not in want_ops:
+            return sites_ok, step, False
+        sites_ok += 1
+        if step + 1 == occurrences:
+            return sites_ok, step + 1, True
+        nxt = i24(buf, a + 4)
+        if not nxt:
+            return sites_ok, step + 1, False
+        a += nxt
+    return sites_ok, 0, occurrences == 0
 
 
 def walk_chain(buf, code_off, code_size, occurrences, first, anchor, units):
@@ -157,13 +182,41 @@ def check(buf, chunks):
         'code_entries': code_count,
         'vari_records': vari_n,
         'func_records': func_n,
-        'reference_chains': len(chains),
-        'hypotheses': [],
     }
+    if version == 16:
+        # Verified v16 encoding: instruction-start anchor, next offset as
+        # signed i24 in bytes at block2+0, count-controlled termination.
+        # Local variables (InstanceType -7) do not chain through
+        # FirstAddress and are skipped, as documented.
+        skipped = 0
+        so = st = clean = total = 0
+        for kind, itype, occurrences, first in chains:
+            if kind == 'VARI' and itype == -7:
+                skipped += 1
+                continue
+            total += 1
+            o, t, c = walk_chain16(buf, code_off, code_size,
+                                   kind, occurrences, first)
+            so += o
+            st += t
+            clean += c
+        report.update({
+            'vari_local_records_skipped': skipped,
+            'reference_chains': total,
+            'model': 'instruction-start anchor, byte offsets at block2+0, count-controlled',
+            'sites_consistent': so,
+            'sites_total': st,
+            'chains_clean': clean,
+            'chains_total': total,
+            'consistent': so == st and clean == total,
+        })
+        return report
+    report['reference_chains'] = len(chains)
+    report['hypotheses'] = []
     for anchor in ('reference-block', 'instruction-start'):
         for units, unit_name in ((4, 'blocks-of-4-bytes'), (1, 'bytes')):
             so = st = clean = 0
-            for occurrences, first in chains:
+            for kind, itype, occurrences, first in chains:
                 o, t, c = walk_chain(buf, code_off, code_size,
                                      occurrences, first, anchor, units)
                 so += o

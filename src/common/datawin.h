@@ -24,6 +24,8 @@ typedef struct {
 
 typedef struct {
     uint32_t name;
+    int32_t instance_type; /* VARI only; 0 for FUNC */
+    int32_t var_id;        /* VARI only; 0 for FUNC */
     uint32_t occurrences;
     uint32_t first_address;
 } DwRefDef;

@@ -214,6 +214,8 @@ int dw_func_def(const DwFile *dw, uint32_t index, DwRefDef *out) {
     if (!dw_str(dw, name))
         return -1;
     out->name = name;
+    out->instance_type = 0;
+    out->var_id = 0;
     out->occurrences = bk_u32(b, e + 4);
     out->first_address = bk_u32(b, e + 8);
     return 0;

@@ -17,6 +17,7 @@
 #include "fixture_bin.h"
 #include "fixture_v16_bin.h"
 #include "fixture_startup_bin.h"
+#include "fixture_v16linked_bin.h"
 
 static int g_pass = 0, g_fail = 0;
 
@@ -27,6 +28,7 @@ typedef struct {
     char startup[56];
     int v16_pass;
     int v16_extra_pass;
+    int v16l_pass;
 } StartupScene;
 
 static void check(const char *desc, int ok) {
@@ -126,6 +128,35 @@ static void run_startup_selftest(StartupScene *scene) {
                  (long long)sr.objects[1].counter);
 }
 
+/* v16 with reference tables: verified chain encoding, count-controlled. */
+static void run_v16linked_selftest(StartupScene *scene) {
+    DwFile dw;
+    Vm *vm = 0;
+    if (dw_open(&dw, fixture_v16linked_win, fixture_v16linked_win_size) == 0 &&
+        dw.code_version == 16 && (dw.vari_count || dw.func_count))
+        vm = vm_create(&dw);
+    check("v16 linked fixture opens with tables", vm != 0);
+    int linked = vm && vm_link(vm) == 0;
+    check("v16 reference tables link", linked);
+    VmVal r = vm_int(0);
+    int m = linked && vm_call_script(vm, "v16_main", NULL, 0, &r) == 0 &&
+        vm_to_real(vm, r) == 2;
+    check("v16 linked main returns 2", m);
+    int sv = linked && vm_call_script(vm, "v16_selfvar", NULL, 0, &r) == 0 &&
+        vm_to_real(vm, r) == 42;
+    check("v16 linked instance var returns 42", sv);
+    int f1 = linked && vm_call_script(vm, "gml_Script_f1", NULL, 0, &r) == 0 &&
+        vm_to_real(vm, r) == 8;
+    check("v16 linked nested call returns 8", f1);
+    VmVal r2 = vm_int(0);
+    int bad = linked && vm_call_script(vm, "v16_badtype", NULL, 0, &r2) != 0;
+    check("v16 unsupported reference type rejected", bad);
+    int loc = linked && vm_call_script(vm, "v16_local", NULL, 0, &r2) != 0;
+    check("v16 locals rejected explicitly", loc);
+    scene->v16l_pass = m && sv && f1 && bad && loc;
+    if (vm) vm_destroy(vm);
+}
+
 static void show_startup(const StartupScene *scene) {
     void *buffers[2] = { NULL, NULL };
     uint32_t sizes[2];
@@ -157,7 +188,9 @@ static void show_startup(const StartupScene *scene) {
                                 ? "v16 const + str + cmp: PASS" : "v16 const + str + cmp: FAIL");
             OSScreenPutFontEx(screen, 2, 14, scene->startup[0]
                                 ? scene->startup : "Startup loop did not complete");
-            OSScreenPutFontEx(screen, 2, 16, "No game files loaded");
+            OSScreenPutFontEx(screen, 2, 16, scene->v16l_pass
+                                ? "v16 linked refs: PASS" : "v16 linked refs: FAIL");
+            OSScreenPutFontEx(screen, 2, 18, "No game files loaded");
             DCFlushRange(buffers[i], sizes[i]);
             OSScreenFlipBuffersEx(screen);
         }
@@ -181,9 +214,10 @@ int main(void) {
     run_selftest(&scene);
     run_v16_selftest(&scene);
     run_startup_selftest(&scene);
+    run_v16linked_selftest(&scene);
     WHBLogPrintf("Result: %d passed, %d failed", g_pass, g_fail);
     show_startup(&scene);
     WHBProcShutdown();
     WHBLogCafeDeinit();
-    return g_fail != 0 || g_pass != 18;
+    return g_fail != 0 || g_pass != 25;
 }

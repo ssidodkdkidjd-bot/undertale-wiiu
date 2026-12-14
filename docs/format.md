@@ -199,6 +199,35 @@ pushenv/popenv and break. The public bytecode-difference notes list no v16
 change to these core instructions, but this coverage is still verified only
 against our own synthetic fixtures, not compiler output.
 
+## Verified v16 reference-chain encoding
+
+Verified against a real GameMaker Studio 1.4 (bytecode 16) archive with
+full structural consistency across every VARI and FUNC chain (aggregate
+counts only; no game content read or retained):
+
+- VARI records (20 bytes, counted from the chunk size): name, InstanceType
+  (i32), VarID (i32), Occurrences, FirstAddress. FUNC records (12 bytes,
+  count-prefixed): name, Occurrences, FirstAddress; a CodeLocals list
+  follows the function records.
+- FirstAddress points at the instruction start (block 1), not the
+  reference block, matching the public corrections wiki.
+- Block 2 of a reference instruction is [next-occurrence offset as signed
+  i24 in BYTES from the current instruction's start][reference type byte].
+  The type byte is 0xA0 for normal variables and 0 for functions; other
+  values are rejected at runtime as unsupported reference types.
+- Chains are walked exactly Occurrences sites. The final site's next value
+  is stale, not a zero sentinel, and is never followed. Offsets are signed
+  and may point backwards.
+- Function sites are always opcode 0xD9 (call). Variable sites are 0x45
+  (pop), 0xC0 (push with Variable type), 0xC2 (pushglb) or 0xC3 (pushvar).
+- Local variables (InstanceType -7) do not chain through FirstAddress;
+  they resolve per code block through the CodeLocals list, which is not
+  implemented yet, so pushloc (0xC1) is rejected explicitly. Builtin
+  variables use ID -6.
+
+Structural consistency is not runtime proof: calling conventions, argument
+counts and event dispatch order remain to be verified.
+
 ## Synthetic Create/Step/Draw startup harness (src/common/startup.c)
 
 Our own event-loop contract for testing, not a GameMaker ROOM loader. The
