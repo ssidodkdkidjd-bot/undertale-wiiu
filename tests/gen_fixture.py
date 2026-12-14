@@ -150,6 +150,7 @@ def build():
         return name + struct.pack('<I', len(body)) + body
 
     gen8 = bytearray(GEN8_SIZE)
+    gen8[1] = 15  # documented bytecode version field
     # string pointers patched once STRG is placed
     struct.pack_into('<II', gen8, 12, 100006, 10000000)  # lastObj/lastTile (arbitrary)
     struct.pack_into('<I', gen8, 20, 586952641)          # game id
