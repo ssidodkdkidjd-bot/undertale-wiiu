@@ -55,8 +55,8 @@ typedef struct {
 
     /* VARI / FUNC */
     uint32_t vari_count, vari_list_off;
-    uint32_t func_count;        /* FUNC is read-until-end; count is derived */
-    uint32_t func_content_off, func_content_size;
+    uint32_t func_count;        /* declared FUNC records; does not include locals */
+    uint32_t func_content_off;
 } DwFile;
 
 int dw_open(DwFile *dw, const void *data, size_t size);
@@ -74,7 +74,7 @@ int dw_code_entry(const DwFile *dw, uint32_t index, DwCodeEntry *out);
 
 /* VARI definitions. */
 int dw_vari_def(const DwFile *dw, uint32_t index, DwRefDef *out);
-/* FUNC definitions (flat list, read until chunk end). */
+/* FUNC definitions (counted v15 list). */
 int dw_func_def(const DwFile *dw, uint32_t index, DwRefDef *out);
 
 #endif
