@@ -188,6 +188,17 @@ legally-owned copy, or from more spec reading):
 - pushenv/popenv semantics with instance targets (we keep an env stack; the
   offset operand's use is deferred until room/instance execution exists).
 
+## Reference-free v16 execution subset (vm_v16_subset)
+
+For bytecode 16 the VM executes only documented core instructions that carry
+no reference block: push constants (i16 inline, i32/bool/string index,
+f64/i64), dup/popz, conversions, arithmetic/bitwise ops, comparisons,
+branches, ret and exit. A push constant with a Variable operand is a
+reference and stays rejected, as do pop, pushloc/pushglb/pushvar, call,
+pushenv/popenv and break. The public bytecode-difference notes list no v16
+change to these core instructions, but this coverage is still verified only
+against our own synthetic fixtures, not compiler output.
+
 ## Synthetic Create/Step/Draw startup harness (src/common/startup.c)
 
 Our own event-loop contract for testing, not a GameMaker ROOM loader. The
