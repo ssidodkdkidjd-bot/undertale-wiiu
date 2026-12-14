@@ -21,13 +21,16 @@ function(embed_fixture name)
 endfunction()
 embed_fixture(fixture)
 embed_fixture(fixture_v16 --v16)
+embed_fixture(fixture_startup --startup)
 
 add_executable(gmlrunner
     main.c
     ${CMAKE_SOURCE_DIR}/../common/datawin.c
     ${CMAKE_SOURCE_DIR}/../common/gmlvm.c
+    ${CMAKE_SOURCE_DIR}/../common/startup.c
     ${CMAKE_CURRENT_BINARY_DIR}/fixture_bin.h
-    ${CMAKE_CURRENT_BINARY_DIR}/fixture_v16_bin.h)
+    ${CMAKE_CURRENT_BINARY_DIR}/fixture_v16_bin.h
+    ${CMAKE_CURRENT_BINARY_DIR}/fixture_startup_bin.h)
 target_include_directories(gmlrunner PRIVATE ${CMAKE_BINARY_DIR})
 target_link_libraries(gmlrunner wut m)
 

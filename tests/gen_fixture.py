@@ -69,6 +69,7 @@ class Asm:
         self.emit(0, 0, (t1 | t2 << 4) & 0xFF, op)
 
     def add(self, t1=I32, t2=I32): self.binop(0x0C, t1, t2)
+    def sub(self, t1=I32, t2=I32): self.binop(0x0D, t1, t2)
     def mul(self, t1=I32, t2=I32): self.binop(0x08, t1, t2)
 
     def cmp(self, cmptype, t1=I32, t2=I32):
@@ -309,8 +310,91 @@ def build_v16():
                  + chunk(b'STRG', strings))
 
 
+def build_startup():
+    """Assemble a synthetic v16 Create/Step/Draw startup fixture.
+
+    Carries two rooms' worth of event entries. The fixture does not say
+    which room starts: the harness supplies that order explicitly, and the
+    'alt' entries exist to prove unlisted events never run. All entries
+    stay inside the reference-free v16 subset.
+    """
+    def chunk(tag, data):
+        return struct.pack('<4sI', tag, len(data)) + data
+
+    def create(a):
+        a.pushi16(1)
+        a.ret()
+
+    def step(a):
+        a.pushi16(2)
+        a.pushi16(3)
+        a.mul()
+        a.pushi16(5)
+        a.sub()
+        a.ret()
+
+    def draw(a):
+        a.pushi16(20)
+        a.pushi16(22)
+        a.add()
+        a.ret()
+
+    def alt(a):
+        a.pushi16(7)
+        a.ret()
+
+    entries = [
+        ('boot_Create', create), ('boot_Step', step), ('boot_Draw', draw),
+        ('alt_Create', alt), ('alt_Step', alt), ('alt_Draw', alt),
+    ]
+    blobs = [(name, (lambda a: (fn(a), a.buf)[1])(Asm())) for name, fn in entries]
+
+    gen8 = bytearray(104)
+    gen8[1] = 16
+    code_abs = 8 + 8 + len(gen8) + 8
+    ncode = len(blobs)
+    code_hdr = 4 + 4 * ncode
+    recs_start = code_hdr
+    bc_start = code_hdr + 20 * ncode
+    code_body = bytearray(bc_start + sum(len(b) for _, b in blobs))
+    struct.pack_into('<I', code_body, 0, ncode)
+
+    bc = bc_start
+    rec_info = []
+    for i, (name, blob) in enumerate(blobs):
+        rec = recs_start + 20 * i
+        struct.pack_into('<I', code_body, 4 + 4 * i, code_abs + rec)
+        struct.pack_into('<I', code_body, rec + 4, len(blob))
+        struct.pack_into('<HH', code_body, rec + 8, 0, 0)
+        struct.pack_into('<i', code_body, rec + 12, bc - rec - 12)
+        code_body[bc:bc + len(blob)] = blob
+        rec_info.append((name, rec))
+        bc += len(blob)
+
+    strg_abs = code_abs + len(code_body) + 8  # STRG chunk header
+    names = [n for n, _ in entries]
+    strg_body = bytearray(struct.pack('<I', len(names)))
+    strg_body += b'\0' * (4 * len(names))
+    chars = strg_abs + 4 + 4 * len(names)
+    name_ptr = {}
+    for i, n in enumerate(names):
+        b = n.encode()
+        struct.pack_into('<I', strg_body, 4 + 4 * i, chars)
+        strg_body += struct.pack('<I', len(b)) + b + b'\0'
+        name_ptr[n] = chars + 4
+        chars += 4 + len(b) + 1
+    for name, rec in rec_info:
+        struct.pack_into('<I', code_body, rec, name_ptr[name])
+
+    return chunk(b'FORM', chunk(b'GEN8', gen8)
+                 + chunk(b'CODE', bytes(code_body))
+                 + chunk(b'STRG', bytes(strg_body)))
+
+
 if __name__ == '__main__':
-    data = build_v16() if sys.argv[2:] == ["--v16"] else build()
+    data = (build_v16() if sys.argv[2:] == ["--v16"]
+            else build_startup() if sys.argv[2:] == ["--startup"]
+            else build())
     path = sys.argv[1] if len(sys.argv) > 1 else 'tests/fixture.win'
     with open(path, 'wb') as f:
         f.write(data)

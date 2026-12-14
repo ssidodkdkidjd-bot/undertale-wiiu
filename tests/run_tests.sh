@@ -36,4 +36,30 @@ check "script call: main -> string concat + globals + branch" \
     "= \"hello world\"" \
     "$(./gmlrun call tests/fixture.win gml_Script_main)"
 
+python3 tests/gen_fixture.py tests/fixture_startup.win --startup
+
+check "startup: create once, step+draw per frame, 41 frames" \
+    "room 'boot': create=1 step=41 draw=41 counter=42 status=42" \
+    "$(./gmlrun startup tests/fixture_startup.win 41)"
+
+check "startup: zero frames runs Create only" \
+    "room 'boot': create=1 step=0 draw=0 counter=1 status=0" \
+    "$(./gmlrun startup tests/fixture_startup.win 0)"
+
+check "startup: changing explicit room order overrides CODE order" \
+    "room 'alt': create=1 step=2 draw=2 counter=21 status=7" \
+    "$(./gmlrun startup tests/fixture_startup.win 2 alt)"
+
+for count in -1 nonsense 601; do
+    status=0
+    output=$(./gmlrun startup tests/fixture_startup.win "$count" 2>&1) || status=$?
+    if [ "$status" -ne 2 ]; then
+        echo "FAIL - startup accepts invalid frame count: $count"
+        fail=1
+    fi
+    check "startup rejects invalid frame count: $count" \
+        "startup requires a frame count from 0 to 600" \
+        "$output"
+done
+
 exit $fail

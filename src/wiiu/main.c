@@ -11,10 +11,12 @@
 #include <whb/proc.h>
 
 #include "../common/gmlvm.h"
+#include "../common/startup.h"
 
 /* generated at build time from tests/fixture.win */
 #include "fixture_bin.h"
 #include "fixture_v16_bin.h"
+#include "fixture_startup_bin.h"
 
 static int g_pass = 0, g_fail = 0;
 
@@ -22,6 +24,7 @@ static int g_pass = 0, g_fail = 0;
    not a GameMaker ROOM record and never reads assets from disk. */
 typedef struct {
     char caption[40];
+    char startup[56];
     int v16_pass;
 } StartupScene;
 
@@ -81,6 +84,30 @@ static void run_v16_selftest(StartupScene *scene) {
     check("v16 synthetic branch and addition return 42", scene->v16_pass);
 }
 
+/* Synthetic Create/Step/Draw startup: the plan's room order is explicit
+   harness input, not GEN8 room order (unverified for v16). */
+static void run_startup_selftest(StartupScene *scene) {
+    DwFile dw;
+    int loaded = dw_open(&dw, fixture_startup_win, fixture_startup_win_size) == 0
+        && dw.code_version == 16;
+    check("startup fixture opens as v16", loaded);
+    if (!loaded) return;
+    StartupRoom rooms[] = {{"boot", "boot_Create", "boot_Step", "boot_Draw"}};
+    StartupPlan plan = {rooms, 1, 41};
+    StartupResult sr;
+    int ok = startup_run(&dw, &plan, &sr) == 0;
+    check("startup plan runs", ok);
+    check("Create ran once", ok && sr.create_calls == 1);
+    check("Step ran 41 frames", ok && sr.step_calls == 41);
+    check("Draw ran 41 frames", ok && sr.draw_calls == 41);
+    check("counter and draw status are 42",
+          ok && sr.counter == 42 && sr.draw_status == 42);
+    if (ok)
+        snprintf(scene->startup, sizeof scene->startup,
+                 "Room %s: %u frames, counter %lld",
+                 sr.room, sr.step_calls, (long long)sr.counter);
+}
+
 static void show_startup(const StartupScene *scene) {
     void *buffers[2] = { NULL, NULL };
     uint32_t sizes[2];
@@ -108,7 +135,9 @@ static void show_startup(const StartupScene *scene) {
                                 ? scene->caption : "Synthetic script did not complete");
             OSScreenPutFontEx(screen, 2, 10, scene->v16_pass
                                 ? "v16 branch + add: PASS (42)" : "v16 branch + add: FAIL");
-            OSScreenPutFontEx(screen, 2, 12, "No game files loaded");
+            OSScreenPutFontEx(screen, 2, 12, scene->startup[0]
+                                ? scene->startup : "Startup loop did not complete");
+            OSScreenPutFontEx(screen, 2, 14, "No game files loaded");
             DCFlushRange(buffers[i], sizes[i]);
             OSScreenFlipBuffersEx(screen);
         }
@@ -131,9 +160,10 @@ int main(void) {
     StartupScene scene = {0};
     run_selftest(&scene);
     run_v16_selftest(&scene);
+    run_startup_selftest(&scene);
     WHBLogPrintf("Result: %d passed, %d failed", g_pass, g_fail);
     show_startup(&scene);
     WHBProcShutdown();
     WHBLogCafeDeinit();
-    return g_fail != 0 || g_pass != 9;
+    return g_fail != 0 || g_pass != 15;
 }
