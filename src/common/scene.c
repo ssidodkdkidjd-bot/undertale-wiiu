@@ -2,24 +2,64 @@
 
 #include <stdio.h>
 
+static int place_explicit(const ScenePlan *plan, SceneResult *out) {
+    for (uint32_t i = 0; i < plan->placement_count; i++)
+        out->objects[i].object_index = plan->placements[i].object_index;
+    return 0;
+}
+
+static int place_from_room(DwFile *dw, int32_t room_index, SceneResult *out) {
+    int ri = room_index == SCENE_ROOM_ORDER ? dw_startup_room(dw) : room_index;
+    if (ri < 0) return -1;
+    out->room_index = (uint32_t)ri;
+    DwRoomDef room;
+    if (dw_room_def(dw, (uint32_t)ri, &room)) return -1;
+    uint32_t n = dw_room_instance_count(dw, &room);
+    if (!n || n > SCENE_MAX_OBJECTS) return -1;
+    for (uint32_t i = 0; i < n; i++) {
+        DwInstance inst;
+        if (dw_room_instance(dw, &room, i, &inst)) return -1;
+        if (inst.object_id < 0 || inst.object_id >= (int32_t)dw->objt_count)
+            return -1;
+        SceneObjectResult *res = &out->objects[i];
+        res->object_index = (uint32_t)inst.object_id;
+        res->instance_id = inst.instance_id;
+        res->x = inst.x;
+        res->y = inst.y;
+        res->creation_code = inst.creation_code_id;
+        if (res->creation_code >= (int32_t)dw->code_count) return -1;
+    }
+    return n;
+}
+
 int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
     if (!out) return -1;
     memset(out, 0, sizeof *out);
-    if (!dw || dw->code_version != 16 || !plan || !plan->placement_count ||
-        plan->placement_count > SCENE_MAX_OBJECTS || !plan->placements ||
+    out->room_index = (uint32_t)-1;
+    if (!dw || dw->code_version != 16 || !plan ||
         plan->frames > SCENE_MAX_FRAMES)
         return -1;
-    out->count = plan->placement_count;
+    if (!plan->placements && plan->room_index < SCENE_ROOM_ORDER) return -1;
     Vm *vm = vm_create(dw);
     if (!vm) return -1;
     int rc = -1;
     if (vm_link(vm)) goto done;
-    for (uint32_t i = 0; i < plan->placement_count; i++) {
+    int n;
+    if (plan->placements) {
+        if (!plan->placement_count ||
+            plan->placement_count > SCENE_MAX_OBJECTS) goto done;
+        n = (int)plan->placement_count;
+        place_explicit(plan, out);
+    } else {
+        n = place_from_room(dw, plan->room_index, out);
+        if (n < 0) goto done;
+    }
+    out->count = (uint32_t)n;
+    for (uint32_t i = 0; i < out->count; i++) {
         SceneObjectResult *res = &out->objects[i];
-        res->object_index = plan->placements[i].object_index;
         for (uint32_t j = 0; j < i; j++)
             if (out->objects[j].object_index == res->object_index)
-                goto done; /* duplicate placement: one instance per object */
+                goto done; /* duplicate object: one instance per object */
         DwObjDef obj;
         if (dw_objt_def(dw, res->object_index, &obj)) goto done;
         res->create_code = dw_objt_event_code(dw, &obj, SCENE_EVENT_CREATE);
@@ -29,6 +69,12 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
             VmVal ret = vm_int(0);
             if (vm_call_code(vm, res->create_code, NULL, 0, &ret)) goto done;
             res->create_calls++;
+        }
+        /* documented GML order: instance creation code runs after Create */
+        if (res->creation_code >= 0) {
+            VmVal ret = vm_int(0);
+            if (vm_call_code(vm, res->creation_code, NULL, 0, &ret)) goto done;
+            res->cc_calls++;
         }
     }
     for (uint32_t f = 0; f < plan->frames; f++) {

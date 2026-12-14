@@ -196,6 +196,38 @@ static void run_scene_selftest(StartupScene *scene) {
         && sr.objects[1].draw_status == 206;
 }
 
+/* Room-mode scene: startup room from GEN8 order, placements from the
+   binary GameObjects pointer table, creation code after Create. */
+static void run_roomscene_selftest(StartupScene *scene) {
+    DwFile dw;
+    int loaded = dw_open(&dw, fixture_scene_win, fixture_scene_win_size) == 0 &&
+        dw.room_count == 2 && dw.room_order_count == 2;
+    check("scene fixture has rooms and room order", loaded);
+    if (!loaded) return;
+    ScenePlan plan = {NULL, 0, 41, SCENE_ROOM_ORDER};
+    SceneResult sr;
+    int ok = scene_run(&dw, &plan, &sr) == 0;
+    check("room scene runs", ok);
+    check("startup room from GEN8 order",
+          ok && sr.room_index == 1 && sr.count == 2);
+    check("placements from the binary pointer table",
+          ok && sr.objects[0].instance_id == 100001
+          && sr.objects[1].instance_id == 100002);
+    check("room create ran once per instance",
+          ok && sr.objects[0].create_calls == 1
+          && sr.objects[1].create_calls == 1);
+    check("room step and draw ran per frame",
+          ok && sr.objects[0].step_calls == 41
+          && sr.objects[1].draw_calls == 41);
+    check("creation code ran after Create",
+          ok && sr.objects[0].cc_calls == 0 && sr.objects[1].cc_calls == 1);
+    check("room draw statuses are 42 and 206",
+          ok && sr.objects[0].draw_status == 42
+          && sr.objects[1].draw_status == 206);
+    scene->scene_pass = scene->scene_pass && ok
+        && sr.objects[1].cc_calls == 1;
+}
+
 static void show_startup(const StartupScene *scene) {
     void *buffers[2] = { NULL, NULL };
     uint32_t sizes[2];
@@ -257,9 +289,10 @@ int main(void) {
     run_startup_selftest(&scene);
     run_v16linked_selftest(&scene);
     run_scene_selftest(&scene);
+    run_roomscene_selftest(&scene);
     WHBLogPrintf("Result: %d passed, %d failed", g_pass, g_fail);
     show_startup(&scene);
     WHBProcShutdown();
     WHBLogCafeDeinit();
-    return g_fail != 0 || g_pass != 34;
+    return g_fail != 0 || g_pass != 42;
 }

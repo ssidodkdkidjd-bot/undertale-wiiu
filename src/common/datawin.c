@@ -128,6 +128,23 @@ static int dw_parse_vari_func(DwFile *dw) {
             if (p != end) return -5;
         }
     }
+    const DwChunk *rm = dw_chunk(dw, "ROOM");
+    if (rm && rm->size) {
+        if (rm->size < 4 || bk_u32(&dw->file, rm->offset) > (rm->size - 4u) / 4u)
+            return -7;
+        dw->room_list_off = rm->offset + 4u;
+        dw->room_count = bk_u32(&dw->file, rm->offset);
+    }
+    /* GEN8 room order: the documented NumberCount + Numbers tail (the old
+       PaddingNumbers field is the room order list). */
+    const DwChunk *g8 = dw_chunk(dw, "GEN8");
+    if (g8 && g8->size >= 132u) {
+        uint32_t n = bk_u32(&dw->file, g8->offset + 128u);
+        if (n <= (g8->size - 132u) / 4u) {
+            dw->room_order_off = g8->offset + 132u;
+            dw->room_order_count = n;
+        }
+    }
     const DwChunk *oj = dw_chunk(dw, "OBJT");
     if (oj && oj->size) {
         if (oj->size < 4 || bk_u32(&dw->file, oj->offset) > (oj->size - 4u) / 4u)
@@ -142,7 +159,6 @@ int dw_objt_def(const DwFile *dw, uint32_t index, DwObjDef *out) {
     if (index >= dw->objt_count)
         return -1;
     const Buf *b = &dw->file;
-    const DwChunk *oj = dw_chunk(dw, "OBJT");
     uint32_t rec = bk_u32(b, dw->objt_list_off + index * 4u);
     /* 44-byte prefix + 36-byte physics + events section at offset 80 */
     if (!bk_in(b, rec, 80 + 56) || rec < dw->objt_list_off + dw->objt_count * 4u)
@@ -156,7 +172,57 @@ int dw_objt_def(const DwFile *dw, uint32_t index, DwObjDef *out) {
     out->parent_id = bk_i32(b, rec + 24);
     out->texture_mask_id = bk_i32(b, rec + 28);
     out->events_off = rec + 80;
-    (void)oj;
+
+    return 0;
+}
+
+int dw_room_def(const DwFile *dw, uint32_t index, DwRoomDef *out) {
+    if (index >= dw->room_count)
+        return -1;
+    const Buf *b = &dw->file;
+    uint32_t rec = bk_u32(b, dw->room_list_off + index * 4u);
+    if (!bk_in(b, rec, 84) || rec < dw->room_list_off + dw->room_count * 4u)
+        return -2;
+    out->name = bk_u32(b, rec);
+    out->caption = bk_u32(b, rec + 4);
+    out->width = bk_u32(b, rec + 8);
+    out->height = bk_u32(b, rec + 12);
+    out->speed = bk_u32(b, rec + 16);
+    out->obj_list_off = bk_u32(b, rec + 48);
+    return 0;
+}
+
+int dw_startup_room(const DwFile *dw) {
+    if (!dw->room_order_count)
+        return -1;
+    uint32_t idx = bk_u32(&dw->file, dw->room_order_off);
+    return idx < dw->room_count ? (int)idx : -1;
+}
+
+uint32_t dw_room_instance_count(const DwFile *dw, const DwRoomDef *room) {
+    const Buf *b = &dw->file;
+    const DwChunk *rm = dw_chunk(dw, "ROOM");
+    if (!rm || !bk_in(b, room->obj_list_off, 4))
+        return 0;
+    uint32_t n = bk_u32(b, room->obj_list_off);
+    if (n > (rm->offset + rm->size - room->obj_list_off - 4u) / 4u)
+        return 0;
+    return n;
+}
+
+int dw_room_instance(const DwFile *dw, const DwRoomDef *room, uint32_t index,
+                     DwInstance *out) {
+    const Buf *b = &dw->file;
+    if (index >= dw_room_instance_count(dw, room))
+        return -1;
+    uint32_t rec = bk_u32(b, room->obj_list_off + 4 + 4 * index);
+    if (!bk_in(b, rec, 40)) /* v16: 36-byte record + one extra word */
+        return -2;
+    out->x = bk_i32(b, rec);
+    out->y = bk_i32(b, rec + 4);
+    out->object_id = bk_i32(b, rec + 8);
+    out->instance_id = bk_u32(b, rec + 12);
+    out->creation_code_id = bk_i32(b, rec + 16);
     return 0;
 }
 
