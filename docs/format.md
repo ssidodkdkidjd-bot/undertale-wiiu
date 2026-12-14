@@ -204,12 +204,16 @@ against our own synthetic fixtures, not compiler output.
 Our own event-loop contract for testing, not a GameMaker ROOM loader. The
 caller supplies the startup room order explicitly in a StartupPlan; nothing
 reads GEN8 room order or ROOM chunks, because the v16 GEN8 room-order field
-(the old PaddingNumbers claim) is not verified. Each harness room maps to
-three reference-free v16 code entries: create returns the initial frame
-counter, step returns the per-frame counter delta, draw returns a frame
-status value. tests/gen_fixture.py --startup builds the matching synthetic
-fixture. The host smoke test places 'alt' first in the plan to verify
-that explicit order, rather than CODE table order, picks the startup room.
+(the old PaddingNumbers claim) is not verified. Each harness room lists its objects
+explicitly, and each object maps to three reference-free v16 code entries:
+create returns the initial frame counter, step returns the per-frame counter
+delta, draw returns a frame status value. Room startup runs every object's
+create in plan order; each frame runs every object's step, then every
+object's draw, with per-object (per-instance) counters kept by the harness.
+tests/gen_fixture.py --startup builds the matching synthetic fixture with
+two boot-room objects. The host smoke test places 'alt' first in the plan
+to verify that explicit order, rather than CODE table order, picks the
+startup room.
 
 ## OBJT fixed record prefix (probe only)
 
