@@ -13,6 +13,7 @@
 #include "../common/gmlvm.h"
 #include "../common/startup.h"
 #include "../common/scene.h"
+#include "../common/png.h"
 
 /* generated at build time from tests/fixture.win */
 #include "fixture_bin.h"
@@ -44,6 +45,10 @@ typedef struct {
        same run (bounded copy for display). */
     uint32_t cmd_count;
     SceneDrawCmd cmds[16];
+    /* Decoded sprite page for the draw_sprite command (bounded). */
+    int sprite_ok;
+    int32_t sprite_w, sprite_h, sprite_ox, sprite_oy;
+    uint8_t sprite_rgba[64 * 64 * 4];
 } StartupScene;
 
 static void check(const char *desc, int ok) {
@@ -254,20 +259,55 @@ static void run_roomscene_selftest(StartupScene *scene) {
     /* Draw events emit real draw-API commands through the VM's builtin
        function path; capture the last frame's list for the display. */
     check("Draw events emitted real draw commands",
-          ok && sr.draw_cmd_count == 4
+          ok && sr.draw_cmd_count == 6
           && sr.draw_cmds[0].op == SCENE_DRAW_SET_COLOR
           && sr.draw_cmds[0].color == 0x32C864
           && sr.draw_cmds[1].op == SCENE_DRAW_RECT
           && sr.draw_cmds[2].op == SCENE_DRAW_SET_COLOR
-          && sr.draw_cmds[2].color == 0xC86432
-          && sr.draw_cmds[3].op == SCENE_DRAW_RECT);
+          && sr.draw_cmds[2].color == 0xFFFFFF
+          && sr.draw_cmds[3].op == SCENE_DRAW_SPRITE
+          && sr.draw_cmds[4].op == SCENE_DRAW_SET_COLOR
+          && sr.draw_cmds[4].color == 0xC86432
+          && sr.draw_cmds[5].op == SCENE_DRAW_RECT);
     check("draw rectangle args come from script arithmetic",
           ok && sr.draw_cmds[1].a[0] == 42 && sr.draw_cmds[1].a[1] == 10
           && sr.draw_cmds[1].a[2] == 72 && sr.draw_cmds[1].a[3] == 40
           && sr.draw_cmds[1].a[4] == 0
-          && sr.draw_cmds[3].a[0] == 56 && sr.draw_cmds[3].a[1] == 80
-          && sr.draw_cmds[3].a[2] == 86 && sr.draw_cmds[3].a[3] == 110
-          && sr.draw_cmds[3].a[4] == 0);
+          && sr.draw_cmds[5].a[0] == 56 && sr.draw_cmds[5].a[1] == 80
+          && sr.draw_cmds[5].a[2] == 86 && sr.draw_cmds[5].a[3] == 110
+          && sr.draw_cmds[5].a[4] == 0);
+    check("draw_sprite command carries its documented args",
+          ok && sr.draw_cmds[3].a[0] == 0 && sr.draw_cmds[3].a[1] == 0
+          && sr.draw_cmds[3].a[2] == 60 && sr.draw_cmds[3].a[3] == 120);
+    /* Resolve the sprite the command references: SPRT -> TPAG -> TXTR ->
+       PNG page, per the documented GMS 1.x layout. */
+    {
+        DwSpriteDef sdef;
+        DwTpagEntry tp;
+        DwTxtrEntry tx;
+        PngImage img;
+        int sok = ok
+            && dw_sprite_def(&dw, 0, &sdef) == 0
+            && dw_sprite_tpag(&dw, 0, 0, &tp) == 0
+            && dw_txtr_entry(&dw, tp.sheet_id, &tx) == 0
+            && png_decode_rgba(dw.file.data + tx.png_off,
+                               dw.file.size - tx.png_off, &img) == 0;
+        check("fixture sprite resolves through SPRT/TPAG/TXTR to a PNG",
+              sok && sdef.origin_x == 1 && sdef.origin_y == 2
+              && tp.width == 8 && tp.height == 8
+              && img.width == 8 && img.height == 8);
+        if (sok && img.width * img.height <= 64 * 64) {
+            scene->sprite_ok = 1;
+            scene->sprite_w = (int32_t)img.width;
+            scene->sprite_h = (int32_t)img.height;
+            scene->sprite_ox = sdef.origin_x;
+            scene->sprite_oy = sdef.origin_y;
+            memcpy(scene->sprite_rgba, img.rgba,
+                   img.width * img.height * 4);
+        }
+        if (sok)
+            png_image_free(&img);
+    }
     if (ok) {
         scene->cmd_count = sr.draw_cmd_count <= 16 ? sr.draw_cmd_count : 16;
         for (uint32_t i = 0; i < scene->cmd_count; i++)
@@ -297,10 +337,34 @@ static void run_roomscene_selftest(StartupScene *scene) {
 static void draw_cmd_view(const StartupScene *scene, OSScreenID screen) {
     /* Replay the recorded draw commands. GML color int: red in the low
        byte (0x00BBGGRR); OSScreen wants RGBX. Filled rects only need the
-       5 documented args. */
+       5 documented args. Sprites blit with the captured color as a
+       multiply tint (c_white is the identity) and src-over alpha against
+       the known clear color. */
     const uint32_t ox = 600, oy = 300;
     for (uint32_t i = 0; i < scene->cmd_count; i++) {
         const SceneDrawCmd *c = &scene->cmds[i];
+        if (c->op == SCENE_DRAW_SPRITE && scene->sprite_ok) {
+            int64_t sx = ox + c->a[2] - scene->sprite_ox;
+            int64_t sy = oy + c->a[3] - scene->sprite_oy;
+            uint32_t tr = c->color & 0xFF, tg = (c->color >> 8) & 0xFF,
+                tb = (c->color >> 16) & 0xFF;
+            for (int32_t py = 0; py < scene->sprite_h; py++)
+                for (int32_t px = 0; px < scene->sprite_w; px++) {
+                    const uint8_t *p = &scene->sprite_rgba[
+                        ((uint32_t)py * (uint32_t)scene->sprite_w
+                         + (uint32_t)px) * 4];
+                    if (!p[3])
+                        continue; /* transparent: background shows */
+                    uint32_t a = p[3];
+                    uint32_t r = ((p[0] * tr / 255) * a + 0x18 * (255 - a)) / 255;
+                    uint32_t g = ((p[1] * tg / 255) * a + 0x22 * (255 - a)) / 255;
+                    uint32_t b = ((p[2] * tb / 255) * a + 0x38 * (255 - a)) / 255;
+                    OSScreenPutPixelEx(screen, (uint32_t)(sx + px),
+                                       (uint32_t)(sy + py),
+                                       r << 24 | g << 16 | b << 8 | 0xFF);
+                }
+            continue;
+        }
         if (c->op != SCENE_DRAW_RECT) continue;
         uint32_t color = ((c->color & 0xFF) << 24)
             | (c->color & 0xFF00) << 8
