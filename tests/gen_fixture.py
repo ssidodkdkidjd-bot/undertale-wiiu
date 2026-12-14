@@ -811,7 +811,8 @@ def build_scene():
             struct.pack_into('<2f', room, cur + 20, 1.0, 1.0)
             struct.pack_into('<I', room, cur + 28, 0xFFFFFFFF)
             struct.pack_into('<f', room, cur + 32, 0.0)
-            struct.pack_into('<I', room, cur + 36, 0xFFFFFFFF)  # v16 marker word
+            struct.pack_into('<I', room, cur + 36, 0xFFFFFFFF)  # extra v16
+            # word; 0xFFFFFFFF mirrors the checked archive, not a requirement
             cur += 40
 
     strg_abs = room_abs + len(room) + 8

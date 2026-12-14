@@ -18,8 +18,11 @@ action is always valid.
 ROOM model (verified on a real WAD16 archive, aggregate counts only): the
 room record's offset-48 pointer leads to a count-prefixed pointer table
 of 40-byte instance records (the older 36-byte fields plus one extra v16
-word at offset 36, always the marker 0xFFFFFFFF). Every instance's object
-index, instance ID, creation code index and scales are validated.
+word at offset 36). The extra word was 0xFFFFFFFF throughout the checked
+archive, but that value is not established as a universal v16
+requirement, so the checker reports it instead of requiring it. Every
+instance's object index, instance ID, creation code index and scales are
+validated.
 
 What this settles: the object events layout and the room instance layout.
 What it does not settle: event dispatch order, creation code ordering, or
@@ -178,6 +181,8 @@ def check_rooms(buf, chunks, object_count, code_count):
     records = ptr_table(buf, start, size)
     rooms_ok = 0
     inst_ok = inst_total = 0
+    extra_values = set()
+    extra_all_ones = 0
     for rec in records:
         if not start + 4 + 4 * len(records) <= rec <= end - 52:
             continue
@@ -188,7 +193,9 @@ def check_rooms(buf, chunks, object_count, code_count):
         if count > MAX_INSTANCES or obj_list + 4 + 36 * count > end:
             continue
         # Verified pointer-table model: count + absolute pointers to
-        # 40-byte records; the extra v16 word is the marker 0xFFFFFFFF.
+        # 40-byte records. The extra v16 word at +36 is reported, not
+        # required: it was 0xFFFFFFFF throughout the checked archive, but
+        # that has not been shown to hold for v16 files in general.
         good = True
         for i in range(count):
             inst_total += 1
@@ -204,13 +211,17 @@ def check_rooms(buf, chunks, object_count, code_count):
                   and 100000 <= iid <= 5000000
                   and -1 <= cc < code_count
                   and 0.001 <= abs(sx) <= 1000
-                  and 0.001 <= abs(sy) <= 1000
-                  and u32(buf, rp + 36) == 0xFFFFFFFF)
+                  and 0.001 <= abs(sy) <= 1000)
             inst_ok += ok
             good = good and ok
+            extra = u32(buf, rp + 36)
+            extra_values.add(extra)
+            extra_all_ones += extra == 0xFFFFFFFF
         rooms_ok += good
     return {'rooms_consistent': rooms_ok, 'rooms_total': len(records),
             'instances_consistent': inst_ok, 'instances_total': inst_total,
+            'extra_word_all_ones': extra_all_ones,
+            'extra_word_distinct': len(extra_values),
             'consistent': rooms_ok == len(records)
             and inst_ok == inst_total}
 

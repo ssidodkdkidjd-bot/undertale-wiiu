@@ -20,7 +20,8 @@ def archive(*parts):
     return b'FORM' + struct.pack('<I', len(body)) + body
 
 
-def build(events_offset=80, bad_action=False, bad_instance=False):
+def build(events_offset=80, bad_action=False, bad_instance=False,
+          extra_word=0xFFFFFFFF):
     gen8 = bytearray(104)
     gen8[1] = 16
     code_abs = 8 + 8 + len(gen8) + 8
@@ -69,7 +70,8 @@ def build(events_offset=80, bad_action=False, bad_instance=False):
     struct.pack_into('<i', objt_body, action_rec - objt_abs + 40, 1)
     struct.pack_into('<i', objt_body, action_rec - objt_abs + 44, -1)
 
-    # ---- ROOM: pointer-table instances with the 0xFFFFFFFF marker ----
+    # ---- ROOM: pointer-table instances; the +36 extra word carries the
+    # given value (0xFFFFFFFF mirrors the checked archive) ----
     room_abs = objt_abs + len(objt_body) + 8
     rec_abs = room_abs + 8
     list_abs = rec_abs + 84
@@ -93,7 +95,7 @@ def build(events_offset=80, bad_action=False, bad_instance=False):
         struct.pack_into('<2f', room_body, inst + 20, 1.0, 1.0)
         struct.pack_into('<I', room_body, inst + 28, 0xFFFFFFFF)
         struct.pack_into('<f', room_body, inst + 32, 0.0)
-        struct.pack_into('<I', room_body, inst + 36, 0xFFFFFFFF)
+        struct.pack_into('<I', room_body, inst + 36, extra_word)
 
     return archive(chunk(b'GEN8', bytes(gen8)), chunk(b'CODE', code_body),
                    chunk(b'OBJT', bytes(objt_body)),
@@ -122,7 +124,19 @@ class RoomLayoutTests(unittest.TestCase):
         self.assertEqual(report['objt_events']['offset_votes'], {'80': 2})
         self.assertEqual(report['objt_events']['objects_without_valid_offset'], 0)
         self.assertEqual(report['room_instances']['instances_consistent'], 2)
+        self.assertEqual(report['room_instances']['extra_word_all_ones'], 2)
+        self.assertEqual(report['room_instances']['extra_word_distinct'], 1)
         self.assertNotIn('Create', proc.stdout)
+
+    def test_extra_word_value_is_not_required(self):
+        # 0xFFFFFFFF was verified for one checked archive only; another
+        # value must still be consistent, and is reported as an aggregate.
+        proc = self.exercise(build(extra_word=0))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertTrue(report['room_instances']['consistent'], report)
+        self.assertEqual(report['room_instances']['extra_word_all_ones'], 0)
+        self.assertEqual(report['room_instances']['extra_word_distinct'], 1)
 
     def test_alternate_events_offset_is_detected(self):
         proc = self.exercise(build(events_offset=88))
