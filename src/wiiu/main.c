@@ -26,6 +26,7 @@ typedef struct {
     char caption[40];
     char startup[56];
     int v16_pass;
+    int v16_extra_pass;
 } StartupScene;
 
 static void check(const char *desc, int ok) {
@@ -70,18 +71,28 @@ static void run_selftest(StartupScene *scene) {
 
 static void run_v16_selftest(StartupScene *scene) {
     DwFile dw;
+    Vm *vm = 0;
     if (dw_open(&dw, fixture_v16_win, fixture_v16_win_size) == 0 &&
-        dw.code_version == 16) {
-        Vm *vm = vm_create(&dw);
-        if (vm) {
-            VmVal result = vm_int(0);
-            scene->v16_pass = vm_link(vm) == 0 &&
-                vm_call_script(vm, "v16_startup", NULL, 0, &result) == 0 &&
-                vm_to_real(vm, result) == 42;
-            vm_destroy(vm);
-        }
-    }
+        dw.code_version == 16)
+        vm = vm_create(&dw);
+    VmVal result = vm_int(0);
+    scene->v16_pass = vm && vm_link(vm) == 0 &&
+        vm_call_script(vm, "v16_startup", NULL, 0, &result) == 0 &&
+        vm_to_real(vm, result) == 42;
     check("v16 synthetic branch and addition return 42", scene->v16_pass);
+    int f = vm && vm_call_script(vm, "v16_float", NULL, 0, &result) == 0 &&
+        vm_to_real(vm, result) == 42;
+    check("v16 float constants and dup return 42", f);
+    const char *str = 0;
+    if (vm && vm_call_script(vm, "v16_string", NULL, 0, &result) == 0)
+        str = vm_string(vm, result);
+    int str_ok = str && strcmp(str, "hello v16") == 0;
+    check("v16 string literal returns text", str_ok);
+    int c = vm && vm_call_script(vm, "v16_cmp", NULL, 0, &result) == 0 &&
+        vm_to_real(vm, result) == 1;
+    check("v16 comparison branch returns 1", c);
+    scene->v16_extra_pass = f && str_ok && c;
+    if (vm) vm_destroy(vm);
 }
 
 /* Synthetic Create/Step/Draw startup: the plan's room order is explicit
@@ -135,9 +146,11 @@ static void show_startup(const StartupScene *scene) {
                                 ? scene->caption : "Synthetic script did not complete");
             OSScreenPutFontEx(screen, 2, 10, scene->v16_pass
                                 ? "v16 branch + add: PASS (42)" : "v16 branch + add: FAIL");
-            OSScreenPutFontEx(screen, 2, 12, scene->startup[0]
+            OSScreenPutFontEx(screen, 2, 12, scene->v16_extra_pass
+                                ? "v16 const + str + cmp: PASS" : "v16 const + str + cmp: FAIL");
+            OSScreenPutFontEx(screen, 2, 14, scene->startup[0]
                                 ? scene->startup : "Startup loop did not complete");
-            OSScreenPutFontEx(screen, 2, 14, "No game files loaded");
+            OSScreenPutFontEx(screen, 2, 16, "No game files loaded");
             DCFlushRange(buffers[i], sizes[i]);
             OSScreenFlipBuffersEx(screen);
         }
@@ -165,5 +178,5 @@ int main(void) {
     show_startup(&scene);
     WHBProcShutdown();
     WHBLogCafeDeinit();
-    return g_fail != 0 || g_pass != 15;
+    return g_fail != 0 || g_pass != 18;
 }
