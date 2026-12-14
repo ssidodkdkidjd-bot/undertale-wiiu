@@ -1,12 +1,13 @@
-/* Wii U skeleton (M0): boots under Aroma as a .wuhb, runs the GML VM core
-   self-test against the embedded synthetic fixture (our own bytes, no game
-   assets), reports over CafeOS log / UDP log.
- */
+/* Asset-free Wii U startup screen and VM smoke test. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <malloc.h>
+#include <coreinit/cache.h>
+#include <coreinit/screen.h>
 #include <coreinit/thread.h>
 #include <coreinit/time.h>
 #include <whb/log.h>
 #include <whb/log_cafe.h>
-#include <whb/log_console.h>
 #include <whb/proc.h>
 
 #include "../common/gmlvm.h"
@@ -51,23 +52,53 @@ static void run_selftest(void) {
     vm_destroy(vm);
 }
 
-int main(int argc, char **argv) {
-    (void)argc; (void)argv;
+static void show_startup(void) {
+    void *buffers[2] = { NULL, NULL };
+    uint32_t sizes[2];
+    char summary[48];
+    snprintf(summary, sizeof summary, "%d passed, %d failed", g_pass, g_fail);
+
+    OSScreenInit();
+    for (int i = 0; i < 2; i++) {
+        sizes[i] = OSScreenGetBufferSizeEx((OSScreenID)i);
+        if (!sizes[i] || !(buffers[i] = memalign(0x100, sizes[i]))) {
+            WHBLogPrint("Startup screen buffer allocation failed");
+            goto done;
+        }
+    }
+    for (int i = 0; i < 2; i++) {
+        OSScreenID screen = (OSScreenID)i;
+        OSScreenSetBufferEx(screen, buffers[i]);
+        OSScreenEnableEx(screen, TRUE);
+        for (int frame = 0; frame < 2; frame++) {
+            OSScreenClearBufferEx(screen, 0x182238ffu);
+            OSScreenPutFontEx(screen, 2, 2, "GML RUNNER");
+            OSScreenPutFontEx(screen, 2, 4, "Synthetic startup test");
+            OSScreenPutFontEx(screen, 2, 6, summary);
+            OSScreenPutFontEx(screen, 2, 8, "No game files loaded");
+            DCFlushRange(buffers[i], sizes[i]);
+            OSScreenFlipBuffersEx(screen);
+        }
+    }
+    WHBLogPrint("Startup screen presented");
+    while (WHBProcIsRunning())
+        OSSleepTicks(OSMillisecondsToTicks(16));
+    OSScreenEnableEx(SCREEN_DRC, FALSE);
+    OSScreenEnableEx(SCREEN_TV, FALSE);
+done:
+    OSScreenShutdown();
+    free(buffers[0]);
+    free(buffers[1]);
+}
+
+int main(void) {
     WHBLogCafeInit();
     WHBProcInit();
-    const int console = WHBLogConsoleInit();
     WHBLogPrint("gmlrunner skeleton: boot ok");
-
     run_selftest();
-
     WHBLogPrintf("Result: %d passed, %d failed", g_pass, g_fail);
-    WHBLogPrint("Press HOME to exit");
-    while (WHBProcIsRunning()) {
-        if (console) WHBLogConsoleDraw();
-        OSSleepTicks(OSMillisecondsToTicks(16));
-    }
-    if (console) WHBLogConsoleFree();
+    show_startup();
     WHBProcShutdown();
     WHBLogCafeDeinit();
-    return 0;
+    return g_fail != 0 || g_pass != 8;
 }
