@@ -103,20 +103,27 @@ static void run_startup_selftest(StartupScene *scene) {
         && dw.code_version == 16;
     check("startup fixture opens as v16", loaded);
     if (!loaded) return;
-    StartupRoom rooms[] = {{"boot", "boot_Create", "boot_Step", "boot_Draw"}};
+    StartupObject boot_objs[] = {
+        {"boot", "boot_Create", "boot_Step", "boot_Draw"},
+        {"lamp", "lamp_Create", "lamp_Step", "lamp_Draw"},
+    };
+    StartupRoom rooms[] = {{"boot", boot_objs, 2}};
     StartupPlan plan = {rooms, 1, 41};
     StartupResult sr;
     int ok = startup_run(&dw, &plan, &sr) == 0;
     check("startup plan runs", ok);
-    check("Create ran once", ok && sr.create_calls == 1);
-    check("Step ran 41 frames", ok && sr.step_calls == 41);
-    check("Draw ran 41 frames", ok && sr.draw_calls == 41);
-    check("counter and draw status are 42",
-          ok && sr.counter == 42 && sr.draw_status == 42);
+    check("Create ran once per object", ok && sr.create_calls == 2);
+    check("Step ran per object per frame", ok && sr.step_calls == 82);
+    check("Draw ran per object per frame", ok && sr.draw_calls == 82);
+    check("per-object counters are 42 and 305",
+          ok && sr.objects[0].counter == 42 && sr.objects[1].counter == 305
+          && sr.objects[0].draw_status == 42 && sr.objects[1].draw_status == 7);
     if (ok)
         snprintf(scene->startup, sizeof scene->startup,
-                 "Room %s: %u frames, counter %lld",
-                 sr.room, sr.step_calls, (long long)sr.counter);
+                 "Room %s: %u objs, counters %lld+%lld",
+                 sr.room, sr.object_count,
+                 (long long)sr.objects[0].counter,
+                 (long long)sr.objects[1].counter);
 }
 
 static void show_startup(const StartupScene *scene) {
