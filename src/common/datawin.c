@@ -76,7 +76,7 @@ static int dw_parse_code(DwFile *dw) {
         return -1;
     const DwChunk *g = dw_chunk(dw, "GEN8");
     const uint32_t version = g && g->size >= 2 ? bk_u8(&dw->file, g->offset + 1) : 0;
-    if (version != 14 && version != 15)
+    if (version != 14 && version != 15 && version != 16)
         return -1;
     uint32_t count = bk_u32(&dw->file, c->offset);
     if (count > (c->size - 4u) / 4u)
@@ -88,7 +88,7 @@ static int dw_parse_code(DwFile *dw) {
 }
 
 static int dw_parse_vari_func(DwFile *dw) {
-    if (dw->code_version != 15)
+    if (dw->code_version != 15 && dw->code_version != 16)
         return 0;
     const DwChunk *v = dw_chunk(dw, "VARI");
     if (v && v->size) {
