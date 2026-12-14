@@ -10,6 +10,7 @@ test: gmlrun
 	python3 tests/gen_fixture.py tests/fixture.win
 	sh tests/run_tests.sh
 	python3 tests/test_probe.py
+	python3 tests/test_check_layout.py
 
 clean:
 	rm -f gmlrun tests/fixture.win
