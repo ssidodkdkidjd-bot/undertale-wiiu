@@ -238,14 +238,20 @@ static int vm_walk_chain(Vm *vm, uint32_t first, uint32_t occurrences,
 static int vm_check_code_version(Vm *vm) {
     if (!vm->dw->code_count)
         return vm_fail(vm, "no supported CODE entries available", 0);
+    if (vm->dw->code_version == 16) {
+        if (vm->dw->vari_count || vm->dw->func_count)
+            return vm_fail(vm, "v16 reference tables are not supported for execution", 0);
+        return 0;
+    }
     if (vm->dw->code_version != 15)
-        return vm_fail(vm, "VM accepts bytecode v15 only", 0);
+        return vm_fail(vm, "VM accepts v15 or reference-free v16 only", 0);
     return 0;
 }
 
 int vm_link(Vm *vm) {
     if (vm_check_code_version(vm)) return -1;
     DwFile *dw = vm->dw;
+    if (dw->code_version == 16) return 0; /* never enter the v15 linker */
     /* functions first: script names resolve to CODE entries */
     for (uint32_t i = 0;; i++) {
         DwRefDef rd;
@@ -477,6 +483,19 @@ static int64_t vm_branch_target(uint32_t word, uint32_t pc) {
     return (int64_t)pc + (int64_t)delta * 4;
 }
 
+/* Deliberately small v16 experiment, without VM references or game APIs. */
+static int vm_v16_subset(uint32_t word) {
+    switch (word >> 24) {
+    case 0x84: case 0x9C: /* push.i16 and return */
+    case 0x9D: case 0xB6: case 0xB7: case 0xB8: /* exit and branches */
+        return 1;
+    case 0x08: case 0x0C: case 0x0D: /* integer multiply/add/subtract */
+        return ((word >> 16) & 0xFF) == 0x22;
+    default:
+        return 0;
+    }
+}
+
 static int vm_validate_code(Vm *vm, const DwCodeEntry *ce) {
     const Buf *b = &vm->dw->file;
     const uint32_t start = ce->code_offset;
@@ -487,7 +506,12 @@ static int vm_validate_code(Vm *vm, const DwCodeEntry *ce) {
     if (!boundary) return vm_fail(vm, "could not allocate instruction map", start);
     int rc = 0;
     for (uint32_t pc = start; pc < end;) {
-        const uint32_t width = vm_insn_size(bk_u32(b, pc));
+        const uint32_t word = bk_u32(b, pc);
+        if (vm->dw->code_version == 16 && !vm_v16_subset(word)) {
+            rc = vm_fail(vm, "instruction outside the reference-free v16 subset", pc);
+            goto done;
+        }
+        const uint32_t width = vm_insn_size(word);
         if (!width || width > end - pc) {
             rc = vm_fail(vm, width ? "truncated instruction operand" : "unsupported instruction", pc);
             goto done;
