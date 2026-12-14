@@ -428,6 +428,31 @@ static void show_startup(const StartupScene *scene) {
             OSScreenPutFontEx(screen, 2, 2, "GML RUNNER");
             OSScreenPutFontEx(screen, 2, 4, "Synthetic startup test");
             OSScreenPutFontEx(screen, 2, 6, summary);
+            if (scene->diag_present) {
+                /* Diagnostic mode: the STOPPED reason must be readable
+                   on screen without the log, so wrap lines across rows
+                   instead of truncating; selftest details move aside. */
+                int row = 8;
+                OSScreenPutFontEx(screen, 2, row,
+                                  "SD diagnostic (supplied archive):");
+                row += 2;
+                for (int i = 0; i < scene->diag.nlines && row < 29; i++) {
+                    const char *p = scene->diag.lines[i];
+                    while (*p && row < 29) {
+                        char buf[77];
+                        size_t take = strlen(p) <= 76 ? strlen(p) : 76;
+                        memcpy(buf, p, take);
+                        buf[take] = 0;
+                        OSScreenPutFontEx(screen, 2, row++, buf);
+                        p += take;
+                    }
+                }
+                /* text-only screen in diagnostic mode: the draw views
+                   would overlap the report lines */
+                DCFlushRange(buffers[i], sizes[i]);
+                OSScreenFlipBuffersEx(screen);
+                continue;
+            }
             OSScreenPutFontEx(screen, 2, 8, scene->caption[0]
                                 ? scene->caption : "Synthetic script did not complete");
             OSScreenPutFontEx(screen, 2, 10, scene->v16_pass
@@ -440,18 +465,9 @@ static void show_startup(const StartupScene *scene) {
                                 ? "v16 linked refs: PASS" : "v16 linked refs: FAIL");
             OSScreenPutFontEx(screen, 2, 18, scene->scene_pass
                                 ? "Scene (OBJT-bound): PASS" : "Scene (OBJT-bound): FAIL");
-            OSScreenPutFontEx(screen, 2, 20, "No game files loaded");
-            if (scene->diag_present) {
-                OSScreenPutFontEx(screen, 2, 22,
-                                  "SD diagnostic (supplied archive):");
-                for (int i = 0; i < scene->diag.nlines && i < 7; i++) {
-                    /* the text console overwrites itself past column 80;
-                       the full line stays in the log */
-                    char row[73];
-                    snprintf(row, sizeof row, "%s", scene->diag.lines[i]);
-                    OSScreenPutFontEx(screen, 2, 23 + i, row);
-                }
-            }
+            OSScreenPutFontEx(screen, 2, 20, scene->diag_present
+                                ? "Diagnostic archive supplied"
+                                : "No game files loaded");
             draw_room_view(scene, screen);
             draw_cmd_view(scene, screen);
             DCFlushRange(buffers[i], sizes[i]);
@@ -486,12 +502,26 @@ static void run_diagnostic(StartupScene *scene) {
         WHBUnmountSdCard();
         return;
     }
+    WHBCloseFile(h);
     uint32_t size = 0;
     char *data = WHBReadWholeFile(path, &size);
     WHBUnmountSdCard();
     if (!data || !size) {
         if (data)
             WHBFreeWholeFile(data);
+        return;
+    }
+    /* Practical cap for this build: the archive is read whole into
+       memory, so refuse to process files past 256 MB. Big enough for
+       the archives this targets. */
+    if (size > 256u * 1024u * 1024u) {
+        WHBFreeWholeFile(data);
+        scene->diag_present = 1;
+        scene->diag.stop_stage = 0;
+        scene->diag.nlines = 1;
+        snprintf(scene->diag.lines[0], DIAG_LINE_MAX,
+                 "diagnostic.win is over the 256 MB cap (%u bytes)", size);
+        WHBLogPrintf("diagnostic: %s", scene->diag.lines[0]);
         return;
     }
     scene->diag_present = 1;
