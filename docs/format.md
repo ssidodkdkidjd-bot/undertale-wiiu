@@ -295,7 +295,15 @@ rooms, but the roughly 44-byte instance records do not match the older
 36-byte public layout and their fields are unverified.
 
 The binary scene runner (src/common/scene.c) binds Create/Step/Draw events
-to CODE entries through this OBJT model and dispatches them to explicitly
-placed instances (placements are harness input, not ROOM records). One
-placement per object index; instance variables use the VM's self-core
-storage. Event code returns a status value by synthetic contract.
+to CODE entries through this OBJT model and dispatches them to placed
+instances. Placements are either explicit harness input or read from a
+binary ROOM chunk: the startup room follows the documented GEN8 room-order
+list (the NumberCount + Numbers tail, formerly PaddingNumbers), and each
+room's GameObjects are a documented pointer table of v16 instance records.
+Public docs establish the pointer-table shape, the field order through
+Rotation and one extra v16 word per record. Explicit fixture assumptions,
+not verified against any shipped game: the extra word is appended at the
+record end, records are 40 bytes, the list header is a plain count, and
+creation code runs after the Create event. One placement per object index;
+instance variables use the VM's self-core storage. Event code returns a
+status value by synthetic contract.
