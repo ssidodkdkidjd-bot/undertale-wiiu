@@ -275,5 +275,40 @@ class StackFrameTests(unittest.TestCase):
         self.assertIn('stack underflow', result.stderr)
 
 
+class InstructionBoundaryTests(unittest.TestCase):
+    def run_code(self, *words):
+        gen8 = bytearray(104)
+        gen8[1] = 15
+        entry = 136
+        name = entry + 20 + 4 * len(words) + 8 + 4
+        code = (struct.pack('<2I', 1, entry)
+                + struct.pack('<IIHHiI', name, 4 * len(words), 0, 0, 8, 0)
+                + struct.pack(f'<{len(words)}I', *words))
+        raw = archive(chunk(b'GEN8', gen8), chunk(b'CODE', code),
+                      chunk(b'STRG', b'\0' * 4 + b'entry\0'))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'boundary.win'
+            path.write_bytes(raw)
+            return subprocess.run([str(PROBE.parents[1] / 'gmlrun'), 'call',
+                                   str(path), 'entry'], text=True,
+                                  capture_output=True, timeout=5)
+
+    def test_truncated_operand(self):
+        result = self.run_code(0xC0020000)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('truncated instruction operand', result.stderr)
+
+    def test_jump_to_an_operand_fails(self):
+        result = self.run_code(0xB6000002, 0xC0020000, 0x9D000000, 0x9D000000)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('branch target is not an instruction boundary', result.stderr)
+
+    def test_jump_to_an_instruction_works(self):
+        result = self.run_code(0xB6000003, 0xC0020000, 0x9D000000,
+                               0x840F0007, 0x9C020000)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), '= 7')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
