@@ -197,7 +197,7 @@ static int cmd_startup(DwFile *dw, const char *count, const char *first) {
     return 0;
 }
 
-static int cmd_scene(DwFile *dw, const char *count) {
+static int cmd_scene(DwFile *dw, const char *count, int room_mode) {
     char *end;
     errno = 0;
     long frames = strtol(count, &end, 10);
@@ -205,21 +205,38 @@ static int cmd_scene(DwFile *dw, const char *count) {
         fprintf(stderr, "scene requires a frame count from 0 to %d\n", SCENE_MAX_FRAMES);
         return 2;
     }
-    /* Explicit placements: harness input, not ROOM records. */
+    /* Explicit placements: harness input, not ROOM records. With "room",
+       placements come from the binary via the documented GEN8 room order
+       and the GameObjects pointer table. */
     ScenePlacement placements[] = {{0}, {1}, {2}};
-    ScenePlan plan = {placements, 3, (uint32_t)frames};
+    ScenePlan plan = {placements, 3, (uint32_t)frames, 0};
+    if (room_mode) {
+        plan.placements = NULL;
+        plan.placement_count = 0;
+        plan.room_index = SCENE_ROOM_ORDER;
+    }
     SceneResult sr;
     if (scene_run(dw, &plan, &sr)) {
         fprintf(stderr, "scene failed\n");
         return 1;
     }
-    printf("scene: %u objects\n", sr.count);
+    if (sr.room_index != (uint32_t)-1)
+        printf("scene: room %u (GEN8 order), %u placements\n",
+               sr.room_index, sr.count);
+    else
+        printf("scene: %u objects\n", sr.count);
     for (uint32_t i = 0; i < sr.count; i++) {
         const SceneObjectResult *o = &sr.objects[i];
-        printf("  object %u: create=%u step=%u draw=%u codes=%d/%d/%d status=%lld\n",
-               o->object_index, o->create_calls, o->step_calls, o->draw_calls,
-               o->create_code, o->step_code, o->draw_code,
-               (long long)o->draw_status);
+        if (sr.room_index != (uint32_t)-1)
+            printf("  instance %u: object %u create=%u step=%u draw=%u cc_calls=%u status=%lld\n",
+                   o->instance_id, o->object_index, o->create_calls,
+                   o->step_calls, o->draw_calls, o->cc_calls,
+                   (long long)o->draw_status);
+        else
+            printf("  object %u: create=%u step=%u draw=%u codes=%d/%d/%d status=%lld\n",
+                   o->object_index, o->create_calls, o->step_calls, o->draw_calls,
+                   o->create_code, o->step_code, o->draw_code,
+                   (long long)o->draw_status);
     }
     return 0;
 }
@@ -240,8 +257,12 @@ int main(int argc, char **argv) {
         return cmd_info(&dw);
     if (strcmp(argv[1], "dis") == 0)
         return cmd_dis(&dw, argc > 3 ? atol(argv[3]) : -1);
-    if (strcmp(argv[1], "scene") == 0 && argc == 4) {
-        int status = cmd_scene(&dw, argv[3]);
+    if (strcmp(argv[1], "scene") == 0 && (argc == 4 || argc == 5)) {
+        if (argc == 5 && strcmp(argv[4], "room") != 0) {
+            fprintf(stderr, "usage: %s scene <file.win> <frames> [room]\n", argv[0]);
+            return 2;
+        }
+        int status = cmd_scene(&dw, argv[3], argc == 5);
         free(buf);
         return status;
     }
