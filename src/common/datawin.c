@@ -67,31 +67,22 @@ static int dw_parse_strg(DwFile *dw) {
     return 0;
 }
 
-/* Detect CODE entry layout: v15 entries are 20 bytes with a plausible absolute
-   code offset in the last field; v14 entries are variable-length with inline
-   code. We probe the first entry's v15 interpretation. */
+/* GEN8 payload byte 1 selects the CODE layout. The original synthetic
+   fixture now sets its intended version explicitly. */
 static int dw_parse_code(DwFile *dw) {
     const DwChunk *c = dw_chunk(dw, "CODE");
     if (!c || c->size < 4)
         return -1;
-    const Buf *b = &dw->file;
-    dw->code_count = bk_u32(b, c->offset);
-    dw->code_list_off = c->offset + 4;
-    if (!bk_in(b, dw->code_list_off, dw->code_count * 4u))
+    const DwChunk *g = dw_chunk(dw, "GEN8");
+    const uint32_t version = g && g->size >= 2 ? bk_u8(&dw->file, g->offset + 1) : 0;
+    if (version != 14 && version != 15)
+        return -1;
+    uint32_t count = bk_u32(&dw->file, c->offset);
+    if (count > (c->size - 4u) / 4u)
         return -2;
-    dw->code_version = 14;
-    if (dw->code_count > 0) {
-        uint32_t e = bk_u32(b, dw->code_list_off);
-        if (bk_in(b, e, 20)) {
-            uint32_t code_off = bk_u32(b, e + 16);
-            uint32_t rel = bk_u32(b, e + 12);
-            uint32_t len = bk_u32(b, e + 4);
-            uint32_t via_rel = e + 12 + rel;
-            if (len > 0 && len <= c->size &&
-                (bk_in(b, code_off, len) || bk_in(b, via_rel, len)))
-                dw->code_version = 15;
-        }
-    }
+    dw->code_count = count;
+    dw->code_list_off = c->offset + 4;
+    dw->code_version = (int)version;
     return 0;
 }
 
@@ -120,6 +111,7 @@ int dw_open(DwFile *dw, const void *data, size_t size) {
     dw->has_gen8 = 0;
     dw->strg_count = 0;
     dw->code_count = 0;
+    dw->code_version = 0;
     dw->vari_count = 0;
     dw->func_count = 0;
     int rc = dw_parse_form(dw);
@@ -147,35 +139,32 @@ uint32_t dw_str_len(const DwFile *dw, uint32_t str_ptr) {
 int dw_code_entry(const DwFile *dw, uint32_t index, DwCodeEntry *out) {
     if (index >= dw->code_count)
         return -1;
+    const DwChunk *c = dw_chunk(dw, "CODE");
     const Buf *b = &dw->file;
-    uint32_t e = bk_u32(b, dw->code_list_off + index * 4);
-    if (dw->code_version == 15) {
-        if (!bk_in(b, e, 20))
-            return -2;
-        out->name = bk_u32(b, e);
-        out->length = bk_u32(b, e + 4);
-        out->locals_count = bk_u16(b, e + 8);
-        out->arguments_count = bk_u16(b, e + 10);
-        uint32_t rel = bk_u32(b, e + 12);
-        out->code_offset = bk_u32(b, e + 16);
-        if (!bk_in(b, out->code_offset, out->length))
-            out->code_offset = e + 12 + rel; /* twin: relative addressing */
-        out->entry_offset = e;
-        if (!bk_in(b, out->code_offset, out->length))
-            return -3;
-        return 0;
-    }
-    /* v14: u32 name, u32 length, inline bytecode */
-    if (!bk_in(b, e, 8))
+    const uint32_t end = c->offset + c->size;
+    const uint32_t records = dw->code_list_off + dw->code_count * 4u;
+    const uint32_t e = bk_u32(b, dw->code_list_off + index * 4u);
+    const uint32_t record_size = dw->code_version == 14 ? 8u : 20u;
+    if (e < records || e > end || record_size > end - e)
         return -2;
-    out->name = bk_u32(b, e);
-    out->length = bk_u32(b, e + 4);
+
+    int64_t start = (int64_t)e + 8;
     out->locals_count = 0;
     out->arguments_count = 0;
-    out->code_offset = e + 8;
-    out->entry_offset = e;
-    if (!bk_in(b, out->code_offset, out->length))
+    if (dw->code_version != 14) {
+        uint32_t relative = bk_u32(b, e + 12);
+        int64_t delta = relative <= INT32_MAX ? relative : (int64_t)relative - INT64_C(4294967296);
+        start = (int64_t)e + 12 + delta;
+        out->locals_count = bk_u16(b, e + 8);
+        out->arguments_count = bk_u16(b, e + 10) & 0x7FFFu;
+    }
+    uint32_t length = bk_u32(b, e + 4);
+    if (start < records || start > end || length > end - (uint32_t)start)
         return -3;
+    out->name = bk_u32(b, e);
+    out->length = length;
+    out->code_offset = (uint32_t)start;
+    out->entry_offset = e;
     return 0;
 }
 
