@@ -69,19 +69,31 @@ def build(events_offset=80, bad_action=False, bad_instance=False):
     struct.pack_into('<i', objt_body, action_rec - objt_abs + 40, 1)
     struct.pack_into('<i', objt_body, action_rec - objt_abs + 44, -1)
 
-    # ---- ROOM ----
+    # ---- ROOM: pointer-table instances with the 0xFFFFFFFF marker ----
     room_abs = objt_abs + len(objt_body) + 8
     rec_abs = room_abs + 8
     list_abs = rec_abs + 84
-    room_body = bytearray(8 + 84 + 4 + 2 * 44)
+    insts = [(10, 20, 0, 100000, -1), (30, 40, 1, 100001, 0)]
+    room_body = bytearray(8 + 84 + 4 + 4 * len(insts) + 40 * len(insts))
     struct.pack_into('<I', room_body, 0, 1)
     struct.pack_into('<I', room_body, 4, rec_abs)
     struct.pack_into('<I', room_body, 8 + 48, list_abs)  # object list pointer
-    struct.pack_into('<I', room_body, 8 + 84, 2)
-    for i in range(2):
-        inst = 8 + 84 + 4 + 44 * i
-        if not bad_instance:
-            struct.pack_into('<I', room_body, inst + 12, 100000 + i)  # id-like
+    struct.pack_into('<I', room_body, 8 + 84, len(insts))
+    recs_base = 8 + 84 + 4 + 4 * len(insts)
+    for j, (x, y, oid, iid, ccid) in enumerate(insts):
+        ptr = 8 + 84 + 4 + 4 * j  # relative to room_body
+        target = room_abs + recs_base + 40 * j
+        if bad_instance and j == 1:
+            target += 2  # misaligned record pointer
+        struct.pack_into('<I', room_body, ptr, target)
+        inst = recs_base + 40 * j
+        struct.pack_into('<3i', room_body, inst, x, y, oid)
+        struct.pack_into('<I', room_body, inst + 12, iid)
+        struct.pack_into('<i', room_body, inst + 16, ccid)
+        struct.pack_into('<2f', room_body, inst + 20, 1.0, 1.0)
+        struct.pack_into('<I', room_body, inst + 28, 0xFFFFFFFF)
+        struct.pack_into('<f', room_body, inst + 32, 0.0)
+        struct.pack_into('<I', room_body, inst + 36, 0xFFFFFFFF)
 
     return archive(chunk(b'GEN8', bytes(gen8)), chunk(b'CODE', code_body),
                    chunk(b'OBJT', bytes(objt_body)),
@@ -109,7 +121,7 @@ class RoomLayoutTests(unittest.TestCase):
         self.assertTrue(report['consistent'], report)
         self.assertEqual(report['objt_events']['offset_votes'], {'80': 2})
         self.assertEqual(report['objt_events']['objects_without_valid_offset'], 0)
-        self.assertEqual(report['room_instances']['id_anchored_records_44b'], 2)
+        self.assertEqual(report['room_instances']['instances_consistent'], 2)
         self.assertNotIn('Create', proc.stdout)
 
     def test_alternate_events_offset_is_detected(self):
@@ -126,13 +138,12 @@ class RoomLayoutTests(unittest.TestCase):
         self.assertEqual(report['objt_events']['objects_without_valid_offset'], 1)
         self.assertFalse(report['consistent'])
 
-    def test_instances_without_id_anchor_are_counted(self):
+    def test_misaligned_record_pointer_is_inconsistent(self):
         proc = self.exercise(build(bad_instance=True))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         report = json.loads(proc.stdout)
-        self.assertEqual(report['room_instances']['id_anchored_records_44b'], 0)
-        self.assertEqual(report['room_instances']['record_field_layout'],
-                         'unverified')
+        self.assertFalse(report['room_instances']['consistent'])
+        self.assertFalse(report['consistent'])
 
 
 if __name__ == '__main__':
