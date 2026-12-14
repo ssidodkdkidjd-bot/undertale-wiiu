@@ -36,6 +36,20 @@ check "script call: main -> string concat + globals + branch" \
     "= \"hello world\"" \
     "$(./gmlrun call tests/fixture.win gml_Script_main)"
 
+python3 tests/gen_fixture.py tests/fixture_v16.win --v16
+
+check "v16 float constants and dup return 42" \
+    "= 42" \
+    "$(./gmlrun call tests/fixture_v16.win v16_float)"
+
+check "v16 string literal returns text" \
+    "= \"hello v16\"" \
+    "$(./gmlrun call tests/fixture_v16.win v16_string)"
+
+check "v16 comparison branch returns 1" \
+    "= 1" \
+    "$(./gmlrun call tests/fixture_v16.win v16_cmp)"
+
 python3 tests/gen_fixture.py tests/fixture_startup.win --startup
 
 check "startup: create once, step+draw per frame, 41 frames" \
