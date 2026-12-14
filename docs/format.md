@@ -224,3 +224,22 @@ persistent flags, depth, parent and texture mask ids. The name reference and
 the variable-length physics/event tail are not read; the source notes extra
 floats sometimes appear there under unknown conditions. This is metadata
 inspection for later object loading, not object instantiation support.
+
+## Aggregate layout checker (tools/check_datawin_layout.py)
+
+A read-only diagnostic for a locally owned data.win. It walks the VARI/FUNC
+reference chains under each candidate interpretation of the v15/v16 chain
+encoding (anchor at the reference block or at the instruction start; next
+offsets in 4-byte blocks or in bytes) and prints aggregate consistency
+counts as JSON: sites whose preceding opcode expects a reference, chains
+that terminate exactly at the documented occurrence count, per hypothesis.
+It exports no names, strings, bytes or content offsets, executes no game
+code and never modifies the file.
+
+A fully consistent hypothesis on a file with many occurrences is strong
+structural evidence for that chain encoding, because a wrong anchor or unit
+scatters sites off alignment and off reference-expecting opcodes. It does
+not settle runtime semantics (calling convention, argument counts, instance
+types, event dispatch), layouts the file never exercises, or the OBJT
+events-array offset, and structurally equivalent hypotheses may tie. Chain
+walks are capped so corrupt or cyclic data terminates as inconsistent.
