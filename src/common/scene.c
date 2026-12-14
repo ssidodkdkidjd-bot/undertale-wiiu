@@ -30,6 +30,24 @@ static int bn_set_color(Vm *vm, const VmVal *args, int argc, VmVal *ret,
     return 0;
 }
 
+static int bn_sprite(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                     void *ctx) {
+    DrawSink *s = ctx;
+    if (*s->count < SCENE_DRAW_CMDS_MAX) {
+        SceneDrawCmd *c = &s->cmds[*s->count];
+        memset(c, 0, sizeof *c);
+        c->op = SCENE_DRAW_SPRITE;
+        c->color = s->color;
+        for (int i = 0; i < 4; i++)
+            c->a[i] = i < argc ? vm_to_int(vm, args[i]) : 0;
+        (*s->count)++;
+    } else {
+        (*s->dropped)++;
+    }
+    *ret = vm_int(0);
+    return 0;
+}
+
 static int bn_rectangle(Vm *vm, const VmVal *args, int argc, VmVal *ret,
                         void *ctx) {
     DrawSink *s = ctx;
@@ -91,7 +109,8 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
     DrawSink sink = { out->draw_cmds, &out->draw_cmd_count,
                       &out->draw_cmds_dropped, 0 };
     if (vm_register_builtin(vm, "draw_set_color", 1, bn_set_color, &sink)
-        || vm_register_builtin(vm, "draw_rectangle", 5, bn_rectangle, &sink))
+        || vm_register_builtin(vm, "draw_rectangle", 5, bn_rectangle, &sink)
+        || vm_register_builtin(vm, "draw_sprite", 4, bn_sprite, &sink))
         goto done;
     if (vm_link(vm)) goto done;
     int n;

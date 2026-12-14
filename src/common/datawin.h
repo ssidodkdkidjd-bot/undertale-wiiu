@@ -149,4 +149,35 @@ int dw_objt_event_code_subtype(const DwFile *dw, const DwObjDef *obj,
 /* FUNC definitions (counted v15/v16 list). */
 int dw_func_def(const DwFile *dw, uint32_t index, DwRefDef *out);
 
+/* SPRT/TPAG/TXTR: the documented GMS 1.x sprite path (docs/format.md).
+   Sprite record: name, width, height at +0/+4/+8, origin at +48/+52,
+   texture count at +56, then absolute TPAG entry pointers. */
+typedef struct {
+    uint32_t name;         /* absolute string offset */
+    int32_t width, height;
+    int32_t origin_x, origin_y;
+    int32_t texture_count;
+} DwSpriteDef;
+
+/* TPAG texture item: eleven documented u16 fields (22 bytes). */
+typedef struct {
+    uint16_t x, y, width, height;
+    uint16_t render_x, render_y;
+    uint16_t bound_x, bound_y, bound_w, bound_h;
+    uint16_t sheet_id;     /* TXTR index */
+} DwTpagEntry;
+
+typedef struct {
+    uint32_t scaled;       /* documented-but-unnamed u32 */
+    uint32_t png_off;      /* absolute offset of the PNG data */
+} DwTxtrEntry;
+
+uint32_t dw_sprite_count(const DwFile *dw);
+int dw_sprite_def(const DwFile *dw, uint32_t index, DwSpriteDef *out);
+/* TPAG entry for a sprite sub-image, resolved through the sprite's
+   texture pointer list. */
+int dw_sprite_tpag(const DwFile *dw, uint32_t sprite, uint32_t subimg,
+                   DwTpagEntry *out);
+int dw_txtr_entry(const DwFile *dw, uint32_t index, DwTxtrEntry *out);
+
 #endif

@@ -17,10 +17,13 @@
 
 #define SCENE_DRAW_SET_COLOR 1
 #define SCENE_DRAW_RECT 2
+#define SCENE_DRAW_SPRITE 3
 
 /* One recorded draw-API command from a Draw event. GML colors are BGR
    (red in the low byte). A rect command captures the active color at
-   emit time, like the documented draw-state model. */
+   emit time, like the documented draw-state model. A sprite command
+   carries draw_sprite's four documented args: sprite index, sub-image,
+   x, y. */
 typedef struct {
     uint32_t op;
     uint32_t color;

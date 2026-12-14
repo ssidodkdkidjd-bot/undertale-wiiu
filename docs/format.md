@@ -317,11 +317,28 @@ normal, 2 end; Draw 72 begin, 0 normal, 73 end), not in list order.
 The scene fixture stores objD's events shuffled against that order with
 order-dependent arithmetic, so a list-order dispatch fails the check.
 
-The scene runner also registers two documented draw-API functions as VM
-builtins: draw_set_color and draw_rectangle. Draw events in the fixture
-call them through the ordinary call instruction with stack arguments;
-the builtins record commands (GML colors carry red in the low byte), the
-list is cleared at each frame boundary like a frame buffer, and the
-host replays the last frame's list onto the screen. The function
+The scene runner also registers three documented draw-API functions as VM
+builtins: draw_set_color, draw_rectangle and draw_sprite. Draw events in
+the fixture call them through the ordinary call instruction with stack
+arguments; the builtins record commands (GML colors carry red in the low
+byte), the list is cleared at each frame boundary like a frame buffer,
+and the host replays the last frame's list onto the screen. The function
 semantics are ours, executed through the real reference/call machinery;
-sprites, blending and the wider draw API are not modeled.
+blending modes beyond src-over, views and the wider draw API are not
+modeled.
+
+## SPRT/TPAG/TXTR sprite path (documented layout, synthetic only)
+
+Public notes (tomat.dev unpacking-corrected) establish the chain from a
+sprite to its pixels: the SPRT record carries name (+0), width/height
+(+4/+8), origin (+48/+52), texture count (+56) and an absolute TPAG
+pointer list (+60); each TPAG item is eleven u16 fields (X, Y, Width,
+Height, RenderX, RenderY, Bounding*, SpritesheetId) indexing a TXTR
+sheet; each TXTR entry is an unnamed u32 plus an absolute pointer to PNG
+data. src/common/datawin.c reads this path and src/common/png.c decodes
+the page (non-interlaced 8-bit RGB/RGBA, all five scanline filters).
+Not yet established: multi-entry TPAG padding/alignment, 16-bit or
+palette pages, and any of this against a shipped game. The scene
+fixture embeds one original 8x8 RGBA PNG; draw_sprite(s, subimg, x, y)
+blits it at (x - origin_x, y - origin_y) with the current color as a
+multiply tint, verified pixel-exact in Cemu.
