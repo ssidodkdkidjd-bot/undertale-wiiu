@@ -7,20 +7,19 @@ Reports aggregate consistency counts only: no names, strings, bytes or
 content offsets, and no game code is executed. The file is opened read-only
 and never modified.
 
-OBJT model (verified on a real WAD16 archive, aggregate counts only): each
+OBJT model implemented by the checker: each
 object record is a 44-byte prefix, a 9-field physics block, then the events
 section at offset 80: a pointer list with exactly 13 inner lists (one per
 event type), each inner list holds events (subtype u32 + actions pointer
 list), and each action is 14 u32 fields whose documented constants hold
-except the second word (usually 603, not always). The CODE index in each
-action is always valid.
+except the second word, which is not constrained. The checker validates each
+action's CODE index.
 
-ROOM model (verified on a real WAD16 archive, aggregate counts only): the
+ROOM model implemented by the checker: the
 room record's offset-48 pointer leads to a count-prefixed pointer table
 of 40-byte instance records (the older 36-byte fields plus one extra v16
-word at offset 36). The extra word was 0xFFFFFFFF throughout the checked
-archive, but that value is not established as a universal v16
-requirement, so the checker reports it instead of requiring it. Every
+word at offset 36). The checker reports the extra word in aggregate
+without requiring a particular value. Every
 instance's object index, instance ID, creation code index and scales are
 validated.
 
@@ -193,9 +192,7 @@ def check_rooms(buf, chunks, object_count, code_count):
         if count > MAX_INSTANCES or obj_list + 4 + 36 * count > end:
             continue
         # Verified pointer-table model: count + absolute pointers to
-        # 40-byte records. The extra v16 word at +36 is reported, not
-        # required: it was 0xFFFFFFFF throughout the checked archive, but
-        # that has not been shown to hold for v16 files in general.
+        # 40-byte records. No value is required for the extra word at +36.
         good = True
         for i in range(count):
             inst_total += 1
