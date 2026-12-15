@@ -1,6 +1,9 @@
+#include "gmlstr.h"
 #include "scene.h"
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 /* Documented GameMaker draw API surface, minimal: draw_set_color,
    draw_rectangle and draw_sprite. Commands are recorded during the Draw
@@ -81,8 +84,26 @@ static int bn_os_get_region(Vm *vm, const VmVal *args, int argc, VmVal *ret,
     return 0;
 }
 
+/* string_upper(string): upper-cases A-Z per the public manual. A non-string
+   argument is a failure, not a silent conversion. */
+static int bn_string_upper(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                           void *ctx) {
+    (void)ctx;
+    const char *in = argc > 0 ? vm_string(vm, args[0]) : NULL;
+    if (!in) return -1;
+    size_t n = strlen(in);
+    char *tmp = malloc(n + 1);
+    if (!tmp) return -1;
+    memcpy(tmp, in, n + 1);
+    gml_ascii_upper(tmp);
+    *ret = vm_cstr(vm, tmp);
+    free(tmp);
+    return 0;
+}
+
 int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink) {
     return vm_register_builtin(vm, "os_get_language", 0, bn_os_get_language, 0)
+        || vm_register_builtin(vm, "string_upper", 1, bn_string_upper, 0)
         || vm_register_builtin(vm, "os_get_region", 0, bn_os_get_region, 0)
         || vm_register_builtin(vm, "draw_set_color", 1, bn_set_color, sink)
         || vm_register_builtin(vm, "draw_rectangle", 5, bn_rectangle, sink)
