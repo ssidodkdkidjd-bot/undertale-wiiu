@@ -170,6 +170,39 @@ done
 check "diagnostic: INI writes are unsupported" "1" \
     "$(./gmlrun diagnose tests/fixture_ini_write.win | grep -c 'unresolved builtin: ini_write_string$')"
 
+for room_case in next last persistent instance-persistent reentrant initial-failure; do
+    python3 tests/gen_fixture.py "tests/fixture_transition_$room_case.win" "--scene-room-$room_case"
+done
+room_scene=$(./gmlrun scene tests/fixture_transition_next.win 2 room)
+check "scene: transition follows GEN8 order, not numeric room order" "1" \
+    "$(printf '%s\n' "$room_scene" | grep -c '^scene: room 0 (GEN8 order), 1 placements$')"
+check "scene: deferred transition preserves lifecycle order and resets instance state" "1" \
+    "$(printf '%s\n' "$room_scene" | grep -c 'create=1 step=0 draw=1 cc_calls=1 status=912345678$')"
+check "diagnostic: completes the transition in the original two-room fixture" "1" \
+    "$(./gmlrun diagnose tests/fixture_transition_next.win | grep -c 'diagnostic completed')"
+check "diagnostic: missing GEN8 successor stops explicitly" "1" \
+    "$(./gmlrun diagnose tests/fixture_transition_last.win | grep -c 'VM-64:')"
+check "diagnostic: persistent room stops explicitly" "1" \
+    "$(./gmlrun diagnose tests/fixture_transition_persistent.win | grep -c 'room or runtime persistence is unsupported')"
+check "diagnostic: persistent instance stops explicitly" "1" \
+    "$(./gmlrun diagnose tests/fixture_transition_instance-persistent.win | grep -c 'outgoing persistent object is unsupported')"
+check "diagnostic: initial room-code failure is identified before frames" "1" \
+    "$(./gmlrun diagnose tests/fixture_transition_initial-failure.win | grep -c 'stage 4: room creation code')"
+room_ok=$(./gmlrun diagnose tests/fixture_transition_next.win)
+check "diagnostic: room lifecycle and terminal markers are ordered" \
+    "room: initial lifecycle begin|room: initial lifecycle complete|room: deferred transition begin|room: completed one deferred transition|terminal: completed" \
+    "$(printf '%s\n' "$room_ok" | sed -n 's/^diagnostic: \(room: initial lifecycle .*\|room: .*transition.*\|terminal: completed\)$/\1/p' | paste -sd '|' -)"
+room_failed=$(./gmlrun diagnose tests/fixture_transition_initial-failure.win)
+check "diagnostic: initial failure has phase and halted status, not completion" \
+    "room: initial lifecycle begin|terminal: halted at stage 4" \
+    "$(printf '%s\n' "$room_failed" | sed -n 's/^diagnostic: \(room: initial lifecycle .*\|room: .*transition.*\|terminal: .*\)$/\1/p' | paste -sd '|' -)"
+room_reentrant=$(./gmlrun diagnose tests/fixture_transition_reentrant.win)
+check "diagnostic: transition failure does not report completed transition" \
+    "room: deferred transition begin|terminal: halted at stage 5" \
+    "$(printf '%s\n' "$room_reentrant" | sed -n 's/^diagnostic: \(room: .*transition.*\|terminal: .*\)$/\1/p' | paste -sd '|' -)"
+check "diagnostic: Room End cannot request a reentrant transition" "1" \
+    "$(./gmlrun diagnose tests/fixture_transition_reentrant.win | grep -c 'VM-63:')"
+
 python3 tests/gen_fixture.py tests/fixture_os_language.win --scene-os-language
 
 python3 tests/gen_fixture.py tests/fixture_audio_chan.win --scene-audio-chan
