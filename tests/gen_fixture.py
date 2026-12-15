@@ -618,7 +618,7 @@ def png_rgba(rows):
             + chunk_(b'IDAT', zlib.compress(raw)) + chunk_(b'IEND', b''))
 
 
-def build_scene(unresolved=False):
+def build_scene(unresolved=False, link_scale=False):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -719,6 +719,10 @@ def build_scene(unresolved=False):
     # placements of objA diverge (42 vs 142) iff instance state is
     # isolated
     get_counter.pushref(0xC3, -1, 'a_count'); get_counter.ret()
+    if link_scale:
+        # Real call sites, executed during startup rather than just parsed.
+        for _ in range(17000):
+            ccb.call('fixture_read_counter'); ccb.popz()
     ccb.call('fixture_read_counter'); ccb.pushi32(100); ccb.add()
     ccb.pop(-1, 'a_count'); ccb.pushi16(0); ccb.ret()
     # objD: one instance var, seven entries. Create sets d = 0; each
@@ -748,6 +752,8 @@ def build_scene(unresolved=False):
                  ('b_count', -1, 1, sites['b_count']),
                  ('g_cc', -5, 2, sites['g_cc']),
                  ('d_count', -1, 3, sites['d_count'])]
+    if link_scale:
+        var_specs = [(f'fixture_var_{i}', -5, i, []) for i in range(12000)] + var_specs
 
     # documented GEN8 tail: NumberCount + Numbers = the room order list
     gen8 = bytearray(128)
@@ -840,6 +846,8 @@ def build_scene(unresolved=False):
                   ('fixture_read_counter', sites['fixture_read_counter'])]
     if unresolved:
         func_specs.append(('audio_play_sound', sites['audio_play_sound']))
+    if link_scale:
+        func_specs = [(f'fixture_func_{i}', []) for i in range(512)] + func_specs
     func_len = 4 + 12 * len(func_specs) + 4
     objt_abs = code_abs + len(code_body) + 8 + vari_len + 8 + func_len + 8
 
@@ -956,7 +964,7 @@ def build_scene(unresolved=False):
             code_body[rel + 4:rel + 7] = struct.pack('<i', nxt)[0:3]
             code_body[rel + 7] = NORMAL
         vari_body += struct.pack('<IiiII', name_ptr[name], itype, varid,
-                                 len(addrs), addrs[0])
+                                 len(addrs), addrs[0] if addrs else 0)
     # FUNC with patched chains (same encoding, type byte 0)
     func_body = bytearray(struct.pack('<I', len(func_specs)))
     for i, (name, chain) in enumerate(func_specs):
@@ -966,7 +974,7 @@ def build_scene(unresolved=False):
             nxt = 0 if j + 1 == len(addrs) else addrs[j + 1] - a
             code_body[rel + 4:rel + 7] = struct.pack('<i', nxt)[0:3]
             code_body[rel + 7] = 0
-        func_body += struct.pack('<3I', name_ptr[name], len(addrs), addrs[0])
+        func_body += struct.pack('<3I', name_ptr[name], len(addrs), addrs[0] if addrs else 0)
     func_body += struct.pack('<I', 0)  # no CodeLocals
 
     return chunk(b'FORM', chunk(b'GEN8', bytes(gen8))
@@ -1086,6 +1094,7 @@ if __name__ == '__main__':
             else build_v16_linked() if sys.argv[2:] == ["--v16linked"]
             else build_scene() if sys.argv[2:] == ["--scene"]
             else build_scene(unresolved=True) if sys.argv[2:] == ["--scene-unresolved"]
+            else build_scene(link_scale=True) if sys.argv[2:] == ["--scene-link-scale"]
             else build())
     path = sys.argv[1] if len(sys.argv) > 1 else 'tests/fixture.win'
     with open(path, 'wb') as f:

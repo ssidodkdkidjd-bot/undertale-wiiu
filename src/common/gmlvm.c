@@ -5,9 +5,11 @@
 
 #define VM_STACK_MAX 4096
 #define VM_DEPTH_MAX 64
-#define VM_VARS_MAX 4096
-#define VM_SITES_MAX 16384
-#define VM_BUILTINS_MAX 256
+/* Resource ceilings, not eager allocations. Sizes are bounded on both
+   32-bit Wii U and the host; actual console headroom is not assumed. */
+#define VM_VARS_MAX (1 << 15)
+#define VM_SITES_MAX (1 << 20)
+#define VM_FUNCS_MAX (1 << 14)
 #define VM_HEAP_INIT (1 << 16)
 #define VM_BUDGET 10000000u
 #define VM_INSTANCES_MAX 64
@@ -63,17 +65,17 @@ struct Vm {
     int sp;
     int stack_base; /* bottom of the currently executing script frame */
 
-    VmVar vars[VM_VARS_MAX];
-    int nvars;
+    VmVar *vars;
+    int nvars, var_cap;
 
     VmInst insts[VM_INSTANCES_MAX];
     int ninsts;
 
-    VmSite sites[VM_SITES_MAX];
-    int nsites;
+    VmSite *sites;
+    int nsites, site_cap;
 
-    VmFunc funcs[VM_BUILTINS_MAX];
-    int nfuncs;
+    VmFunc *funcs;
+    int nfuncs, func_cap;
 
     char *heap;      /* produced strings */
     size_t heap_used, heap_cap;
@@ -159,6 +161,7 @@ Vm *vm_create(DwFile *dw) {
     vm->dw = dw;
     vm->heap_cap = VM_HEAP_INIT;
     vm->heap = malloc(vm->heap_cap);
+    if (!vm->heap) { free(vm); return NULL; }
     vm->heap[0] = 0;
     vm->heap_used = 1;
     return vm;
@@ -169,6 +172,9 @@ void vm_destroy(Vm *vm) {
     for (int i = 0; i < vm->nvars; i++) free(vm->vars[i].name);
     for (int i = 0; i < vm->ninsts; i++) free(vm->insts[i].ivars);
     for (int i = 0; i < vm->nfuncs; i++) free(vm->funcs[i].name);
+    free(vm->vars);
+    free(vm->funcs);
+    free(vm->sites);
     free(vm->heap);
     free(vm);
 }
@@ -179,15 +185,34 @@ int vm_get_error(const Vm *vm, char *buf, size_t n) {
     return 1;
 }
 
+static void *vm_grow_table(void *table, int *capacity, int limit,
+                           size_t entry_size) {
+    int next = *capacity ? *capacity * 2 : 64;
+    if (next > limit) next = limit;
+    if (next <= *capacity || (size_t)next > SIZE_MAX / entry_size)
+        return NULL;
+    void *grown = realloc(table, (size_t)next * entry_size);
+    if (grown) *capacity = next;
+    return grown;
+}
+
 static int vm_intern_var(Vm *vm, const char *name, int is_local,
                          int inst_type) {
     for (int i = 0; i < vm->nvars; i++)
         if (vm->vars[i].inst_type == inst_type
             && strcmp(vm->vars[i].name, name) == 0)
             return i;
-    if (vm->nvars >= VM_VARS_MAX) return -1;
+    if (vm->nvars == VM_VARS_MAX)
+        return vm_fail(vm, "variable table limit reached", 0);
+    if (vm->nvars == vm->var_cap) {
+        VmVar *grown = vm_grow_table(vm->vars, &vm->var_cap, VM_VARS_MAX,
+                                    sizeof *vm->vars);
+        if (!grown) return vm_fail(vm, "variable table allocation failed", 0);
+        vm->vars = grown;
+    }
     VmVar *v = &vm->vars[vm->nvars];
     v->name = strdup(name);
+    if (!v->name) return vm_fail(vm, "variable name allocation failed", 0);
     v->is_local = is_local;
     v->inst_type = inst_type;
     v->value = vm_undef();
@@ -211,9 +236,17 @@ static int vm_add_func(Vm *vm, const char *name, int min_args, VmBuiltinFn fn,
             if (code_index >= 0) vm->funcs[i].code_index = code_index;
             return i;
         }
-    if (vm->nfuncs >= VM_BUILTINS_MAX) return -1;
+    if (vm->nfuncs == VM_FUNCS_MAX)
+        return vm_fail(vm, "function table limit reached", 0);
+    if (vm->nfuncs == vm->func_cap) {
+        VmFunc *grown = vm_grow_table(vm->funcs, &vm->func_cap, VM_FUNCS_MAX,
+                                     sizeof *vm->funcs);
+        if (!grown) return vm_fail(vm, "function table allocation failed", 0);
+        vm->funcs = grown;
+    }
     VmFunc *f = &vm->funcs[vm->nfuncs];
     f->name = strdup(name);
+    if (!f->name) return vm_fail(vm, "function name allocation failed", 0);
     f->min_args = min_args;
     f->fn = fn;
     f->ctx = ctx;
@@ -227,7 +260,14 @@ int vm_register_builtin(Vm *vm, const char *name, int min_args,
 }
 
 static int vm_add_site(Vm *vm, uint32_t addr, int kind, int id, int aux) {
-    if (vm->nsites >= VM_SITES_MAX) return -1;
+    if (vm->nsites == VM_SITES_MAX)
+        return vm_fail(vm, "reference site limit reached", addr);
+    if (vm->nsites == vm->site_cap) {
+        VmSite *grown = vm_grow_table(vm->sites, &vm->site_cap, VM_SITES_MAX,
+                                     sizeof *vm->sites);
+        if (!grown) return vm_fail(vm, "reference site allocation failed", addr);
+        vm->sites = grown;
+    }
     VmSite *s = &vm->sites[vm->nsites++];
     s->addr = addr;
     s->kind = kind;
@@ -236,11 +276,29 @@ static int vm_add_site(Vm *vm, uint32_t addr, int kind, int id, int aux) {
     return 0;
 }
 
-static const VmSite *vm_find_site(const Vm *vm, uint32_t addr, int kind) {
-    for (int i = 0; i < vm->nsites; i++)
-        if (vm->sites[i].addr == addr && vm->sites[i].kind == kind)
-            return &vm->sites[i];
+static int vm_compare_sites(const void *av, const void *bv) {
+    const VmSite *a = av, *b = bv;
+    if (a->addr != b->addr) return a->addr < b->addr ? -1 : 1;
+    return a->kind - b->kind;
+}
+
+static int vm_finish_link(Vm *vm) {
+    if (vm->nsites > 1) {
+        qsort(vm->sites, (size_t)vm->nsites, sizeof *vm->sites, vm_compare_sites);
+        for (int i = 1; i < vm->nsites; i++) {
+            if (!vm_compare_sites(&vm->sites[i - 1], &vm->sites[i]))
+                return vm_fail(vm, "duplicate reference site", vm->sites[i].addr);
+        }
+    }
+    vm->linked_done = 1;
     return 0;
+}
+
+static const VmSite *vm_find_site(const Vm *vm, uint32_t addr, int kind) {
+    if (!vm->nsites) return NULL;
+    const VmSite key = {addr, kind, 0, 0};
+    return bsearch(&key, vm->sites, (size_t)vm->nsites,
+                   sizeof *vm->sites, vm_compare_sites);
 }
 
 /* Walk one reference chain: first_address points at a reference block
@@ -254,7 +312,7 @@ static int vm_walk_chain(Vm *vm, uint32_t first, uint32_t occurrences,
         if (!bk_in(&vm->dw->file, a, 4))
             return vm_fail(vm, "reference chain out of bounds", a);
         if (vm_add_site(vm, a, kind, id, 0))
-            return vm_fail(vm, "too many reference sites", a);
+            return -1;
         int32_t next = bk_i24(&vm->dw->file, a + 1);
         if (!next)
             break;
@@ -296,7 +354,7 @@ static int vm_walk_chain16(Vm *vm, uint32_t first, uint32_t occurrences,
         uint32_t rtype = block2 >> 24;
         int aux = (kind == SITE_FUNC) ? (rtype != 0) : (rtype != 0xA0);
         if (vm_add_site(vm, a + 4, kind, id, aux))
-            return vm_fail(vm, "too many reference sites", a);
+            return -1;
         if (step + 1 == occurrences)
             break; /* the final link is stale: never follow it */
         int32_t next = (int32_t)(block2 & 0xFFFFFFu);
@@ -340,7 +398,7 @@ int vm_link(Vm *vm) {
             }
             int id = vm_add_func(vm, fname, 0, 0, 0, code_index);
             if (id < 0)
-                return vm_fail(vm, "function table full", 0);
+                return -1;
             if (rd.first_address &&
                 vm_walk_chain16(vm, rd.first_address, rd.occurrences,
                                 SITE_FUNC, id))
@@ -358,15 +416,14 @@ int vm_link(Vm *vm) {
             int id = vm_intern_var(vm, vname, rd.instance_type == -7,
                                    rd.instance_type);
             if (id < 0)
-                return vm_fail(vm, "variable table full", 0);
+                return -1;
             if (rd.first_address &&
                 vm_walk_chain16(vm, rd.first_address, rd.occurrences,
                                 SITE_VAR, id))
                 return -1;
         }
         vm->v16_linked = 1;
-        vm->linked_done = 1;
-        return 0;
+        return vm_finish_link(vm);
     }
     /* functions first: script names resolve to CODE entries */
     for (uint32_t i = 0;; i++) {
@@ -389,7 +446,7 @@ int vm_link(Vm *vm) {
         }
         int id = vm_add_func(vm, fname, 0, 0, 0, code_index);
         if (id < 0)
-            return vm_fail(vm, "function table full", 0);
+            return -1;
         if (vm_walk_chain(vm, rd.first_address, rd.occurrences, SITE_FUNC, id))
             return -1;
     }
@@ -413,12 +470,11 @@ int vm_link(Vm *vm) {
         }
         int id = vm_intern_var(vm, vname, is_local, inst_type);
         if (id < 0)
-            return vm_fail(vm, "variable table full", 0);
+            return -1;
         if (vm_walk_chain(vm, rd.first_address, rd.occurrences, SITE_VAR, id))
             return -1;
     }
-    vm->linked_done = 1;
-    return 0;
+    return vm_finish_link(vm);
 }
 
 /* ---------------------------------------------------------------- stack */
@@ -944,11 +1000,7 @@ out:
 int vm_call_code_self(Vm *vm, int32_t code_index, int self_inst,
                       const VmVal *args, int argc, VmVal *ret) {
     if (vm_check_code_version(vm)) return -1;
-    if (!vm->linked_done && vm_link(vm)) {
-        char eb[160];
-        vm_get_error(vm, eb, sizeof eb);
-        return vm_fail(vm, eb, 0);
-    }
+    if (!vm->linked_done && vm_link(vm)) return -1;
     vm->error[0] = 0;
     if (code_index < 0 || code_index >= (int32_t)vm->dw->code_count)
         return vm_fail(vm, "bad code entry index", 0);
@@ -966,11 +1018,7 @@ int vm_call_code(Vm *vm, int32_t code_index, const VmVal *args, int argc,
 int vm_call_script(Vm *vm, const char *name, const VmVal *args, int argc,
                    VmVal *ret) {
     if (vm_check_code_version(vm)) return -1;
-    if (!vm->linked_done && vm_link(vm)) {
-        char eb[160];
-        vm_get_error(vm, eb, sizeof eb);
-        return vm_fail(vm, eb, 0);
-    }
+    if (!vm->linked_done && vm_link(vm)) return -1;
     vm->error[0] = 0; /* errors are per call; never carry them across calls */
     int fid = -1;
     for (int i = 0; i < vm->nfuncs; i++)
