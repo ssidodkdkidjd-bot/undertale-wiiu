@@ -112,6 +112,11 @@ typedef enum {
     VM_ERR_SCRIPT_NOT_FOUND = 47,
     VM_ERR_BUILTIN_FAILED = 48,
     VM_ERR_BRANCH_MAGIC = 49,
+    VM_ERR_ARRAY_LIMIT = 50,
+    VM_ERR_ARRAY_TARGET = 51,
+    VM_ERR_ARRAY_TYPES = 52,
+    VM_ERR_ARRAY_INDEX = 53,
+    VM_ERR_DUP_EXTRA = 54,
 } VmErrorCode;
 
 typedef struct {

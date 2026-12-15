@@ -152,7 +152,22 @@ python3 tests/gen_fixture.py tests/fixture_array_ref.win --scene-array-ref
 
 check "diagnostic: unsupported variable reference reports numeric type and instance" \
     "1" \
-    "$(./gmlrun diagnose tests/fixture_array_ref.win | grep -c 'var: ref_type=0x00 inst=-1')"
+    "$(./gmlrun diagnose tests/fixture_array_ref.win | grep -c 'var: ref_type=0x80 inst=-1')"
+
+python3 tests/gen_fixture.py tests/fixture_array_rt.win --scene-array-roundtrip
+python3 tests/gen_fixture.py tests/fixture_array_target.win --scene-array-bad-target
+
+check "scene: global array element round trips through pop and push" \
+    "$(printf '  instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=83\n  instance 100004: object 0 create=1 step=41 draw=41 cc_calls=1 status=183')" \
+    "$(./gmlrun scene tests/fixture_array_rt.win 41 room | grep -E 'instance 10000[14]:')"
+
+check "diagnostic: array roundtrip fixture completes 60 frames" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_array_rt.win | grep -c 'diagnostic completed')"
+
+check "diagnostic: unmodelled array instance target stops with its numeric field" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_array_target.win | grep -c 'var: ref_type=0x00 inst=7')"
 
 check "diagnostic: archive without a startup room stops at room stage" \
     "1" \

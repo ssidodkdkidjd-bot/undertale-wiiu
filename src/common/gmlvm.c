@@ -13,6 +13,7 @@
 #define VM_HEAP_INIT (1 << 16)
 #define VM_BUDGET 10000000u
 #define VM_INSTANCES_MAX 64
+#define VM_ARRAY_MAX_ELEMS 131072 /* total stored array elements */
 
 /* variable/function reference site kinds */
 #define SITE_VAR 0
@@ -56,7 +57,17 @@ typedef struct {
     VmVal *locals;   /* parallel to vm->vars, sparse by var id */
     int locals_cap;
     int self_inst;   /* instance slot running this frame, or -1 */
+    uint32_t serial; /* unique per call: owner key for -7 (local) arrays */
 } VmFrame;
+
+/* One stored array element. Owner: -2 global, -1 core self, >= 0 instance
+   slot, <= -16 a local frame serial. Index is the single int32 the 1.4
+   bytecode pushes (2D access arrives already combined). */
+typedef struct {
+    int32_t owner, var, index;
+    int used;
+    VmVal val;
+} VmArrEnt;
 
 struct Vm {
     DwFile *dw;
@@ -90,6 +101,10 @@ struct Vm {
 
     int32_t env[64]; /* pushenv/popenv stack */
     int env_sp;
+
+    VmArrEnt *arr;   /* open-addressing table of array elements */
+    uint32_t arr_cap, arr_n;
+    uint32_t frame_serial;
 };
 
 /* ---------------------------------------------------------------- values */
@@ -171,6 +186,11 @@ const char *vm_failure_reason(VmErrorCode code) {
     case VM_ERR_SCRIPT_NOT_FOUND: return "no such script [name withheld]";
     case VM_ERR_BUILTIN_FAILED: return "builtin call failed";
     case VM_ERR_BRANCH_MAGIC: return "popenv exit magic branch not supported";
+    case VM_ERR_ARRAY_LIMIT: return "array element limit reached";
+    case VM_ERR_ARRAY_TARGET: return "array instance target not supported";
+    case VM_ERR_ARRAY_TYPES: return "array store value type not supported";
+    case VM_ERR_ARRAY_INDEX: return "array index out of range";
+    case VM_ERR_DUP_EXTRA: return "dup with an extra count not supported";
     default: return "VM operation failed without a reason code";
     }
 }
@@ -276,6 +296,7 @@ void vm_destroy(Vm *vm) {
     free(vm->funcs);
     free(vm->sites);
     free(vm->heap);
+    free(vm->arr);
     free(vm);
 }
 
@@ -605,6 +626,69 @@ static VmVal vm_peek(Vm *vm, uint32_t pc) {
 
 /* ------------------------------------------------------- variable access */
 
+/* ---------------------------------------------------------- array storage */
+
+static uint32_t vm_arr_hash(int32_t owner, int32_t var, int32_t index) {
+    uint32_t h = (uint32_t)owner * 73856093u ^ (uint32_t)var * 19349663u
+               ^ (uint32_t)index * 83492791u;
+    h ^= h >> 15;
+    return h;
+}
+
+static VmArrEnt *vm_arr_find(Vm *vm, int32_t owner, int32_t var, int32_t index) {
+    if (!vm->arr_cap) return NULL;
+    uint32_t mask = vm->arr_cap - 1;
+    for (uint32_t i = vm_arr_hash(owner, var, index) & mask;; i = (i + 1) & mask) {
+        VmArrEnt *e = &vm->arr[i];
+        if (!e->used) return NULL;
+        if (e->owner == owner && e->var == var && e->index == index) return e;
+    }
+}
+
+static int vm_arr_grow(Vm *vm) {
+    uint32_t ncap = vm->arr_cap ? vm->arr_cap * 2 : 256;
+    VmArrEnt *na = calloc(ncap, sizeof *na);
+    if (!na) return vm_fail(vm, VM_ERR_ARRAY_LIMIT, 0);
+    for (uint32_t i = 0; i < vm->arr_cap; i++) {
+        const VmArrEnt *e = &vm->arr[i];
+        if (!e->used) continue;
+        uint32_t j = vm_arr_hash(e->owner, e->var, e->index) & (ncap - 1);
+        while (na[j].used) j = (j + 1) & (ncap - 1);
+        na[j] = *e;
+    }
+    free(vm->arr);
+    vm->arr = na;
+    vm->arr_cap = ncap;
+    return 0;
+}
+
+static int vm_arr_set(Vm *vm, int32_t owner, int32_t var, int32_t index,
+                      VmVal val, uint32_t pc) {
+    VmArrEnt *e = vm_arr_find(vm, owner, var, index);
+    if (e) { e->val = val; return 0; }
+    if (vm->arr_n >= VM_ARRAY_MAX_ELEMS) return vm_fail(vm, VM_ERR_ARRAY_LIMIT, pc);
+    if ((vm->arr_n + 1) * 10u > vm->arr_cap * 7u && vm_arr_grow(vm)) return -1;
+    uint32_t mask = vm->arr_cap - 1;
+    uint32_t i = vm_arr_hash(owner, var, index) & mask;
+    while (vm->arr[i].used) i = (i + 1) & mask;
+    vm->arr[i] = (VmArrEnt){owner, var, index, 1, val};
+    vm->arr_n++;
+    return 0;
+}
+
+/* Map the instance value the bytecode pushes before an array index to a
+   storage owner. Only global (-5), self (-1) and local (-7) are modelled;
+   anything else is an explicit, numeric stop. */
+static int vm_arr_owner(Vm *vm, const VmFrame *fr, int64_t inst, uint32_t pc,
+                        int32_t *owner) {
+    if (inst == -5) { *owner = -2; return 0; }
+    if (inst == -1) { *owner = fr->self_inst >= 0 ? fr->self_inst : -1; return 0; }
+    if (inst == -7) { *owner = -16 - (int32_t)(fr->serial & 0x3FFFFFFF); return 0; }
+    vm_fail(vm, VM_ERR_ARRAY_TARGET, pc);
+    vm->failure.inst = (int16_t)inst;
+    return -1;
+}
+
 static VmVal vm_var_get(Vm *vm, VmFrame *fr, int var_id) {
     VmVar *v = &vm->vars[var_id];
     if (v->is_local && fr) {
@@ -913,6 +997,7 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
     fr.entry_off = ce.entry_offset;
     fr.nlocals_decl = ce.locals_count;
     fr.self_inst = self_inst;
+    fr.serial = ++vm->frame_serial;
     fr.nargs = nargs > 16 ? 16 : nargs;
     for (int i = 0; i < fr.nargs; i++) fr.args[i] = args[i];
 
@@ -971,10 +1056,28 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
         case 0x15:
             if (vm_cmp(vm, block, pc)) goto out;
             break;
-        case 0x45: { /* pop: block1 [types, inst i16, op], block2 reference */
+        case 0x45: { /* pop: block1 [inst i16, types, op], block2 reference */
             uint32_t ref = pc + 4;
-            int16_t inst = (int16_t)((block >> 8) & 0xFFFF);
             const VmSite *s = vm_find_site(vm, ref, SITE_VAR);
+            if (s && s->aux == 0x100) { /* reference type 0x00: array element */
+                /* Public corrections: with Type1 Int32 the value is on top;
+                   with Variable it sits below the index and instance. */
+                int t1 = (int)(types & 0xF);
+                if (t1 != 2 && t1 != 5) { vm_fail(vm, VM_ERR_ARRAY_TYPES, pc); goto out; }
+                VmVal val = vm_undef();
+                if (t1 == 2) val = vm_pop(vm, pc);
+                VmVal vidx = vm_pop(vm, pc);
+                VmVal vinst = vm_pop(vm, pc);
+                if (t1 == 5) val = vm_pop(vm, pc);
+                if (vm->error[0]) goto out;
+                int64_t idx = vm_to_int(vm, vidx);
+                if (idx < 0 || idx > INT32_MAX) { vm_fail(vm, VM_ERR_ARRAY_INDEX, pc); goto out; }
+                int32_t owner;
+                if (vm_arr_owner(vm, &fr, vm_to_int(vm, vinst), pc, &owner)) goto out;
+                if (vm_arr_set(vm, owner, s->id, (int32_t)idx, val, pc)) goto out;
+                break;
+            }
+            int16_t inst = (int16_t)(block & 0xFFFF);
             VmVal v = vm_pop(vm, pc);
             if (vm->error[0]) goto out;
             if (!s) { vm_fail(vm, VM_ERR_UNLINKED_STORE, pc); goto out; }
@@ -991,6 +1094,9 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
             break;
         }
         case 0x86: { /* dup */
+            /* The public corrections say the word's extra field counts the
+               items copied. Only the single-item form is modelled. */
+            if (block & 0xFFFFu) { vm_fail(vm, VM_ERR_DUP_EXTRA, pc); goto out; }
             VmVal v = vm_peek(vm, pc);
             if (vm->error[0]) goto out;
             if (vm_push(vm, v)) goto out;
@@ -1064,10 +1170,22 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
                 uint32_t ref = pc + 4;
                 const VmSite *s = vm_find_site(vm, ref, SITE_VAR);
                 if (!s) { vm_fail(vm, VM_ERR_UNLINKED_LOAD, pc); goto out; }
+                if (s->aux == 0x100) { /* array element: index, then instance */
+                    VmVal vidx = vm_pop(vm, pc);
+                    VmVal vinst = vm_pop(vm, pc);
+                    if (vm->error[0]) goto out;
+                    int64_t idx = vm_to_int(vm, vidx);
+                    if (idx < 0 || idx > INT32_MAX) { vm_fail(vm, VM_ERR_ARRAY_INDEX, pc); goto out; }
+                    int32_t owner;
+                    if (vm_arr_owner(vm, &fr, vm_to_int(vm, vinst), pc, &owner)) goto out;
+                    const VmArrEnt *e = vm_arr_find(vm, owner, s->id, (int32_t)idx);
+                    if (vm_push(vm, e ? e->val : vm_undef())) goto out;
+                    break;
+                }
                 if (s->aux) {
                     vm_fail(vm, VM_ERR_VAR_REFERENCE, pc);
                     vm->failure.reftype = (uint8_t)(s->aux & 0xFF);
-                    vm->failure.inst = (int16_t)((block >> 8) & 0xFFFF);
+                    vm->failure.inst = (int16_t)(block & 0xFFFF);
                     goto out;
                 }
                 const char *vname = vm->vars[s->id].name;
