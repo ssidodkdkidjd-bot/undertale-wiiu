@@ -624,7 +624,7 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                 upper_bad_arg=False, array_ref=False,
                 array_roundtrip=False, array_bad_target=False,
                 global_exists=False, random_calls=False, audio_chan=False,
-                steam_status=False, ini_case=None):
+                steam_status=False, ini_case=None, string_length=False):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -766,6 +766,11 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         # string_upper needs a string; an integer argument must stop with
         # the builtin-failure code, not convert silently.
         ac.pushi16(1); ac.call('string_upper', 1); ac.popz()
+    if string_length:
+        ac.pushstr(0); ac.call('string_length', 1)
+        ac.pushstr(1); ac.call('string_length', 1); ac.add()
+        ac.pushstr(2); ac.call('string_length', 1); ac.add()
+        ac.pop(-1, 'a_count')
     if ini_case:
         # STRG prefix (below): two logical names, section, key, test values.
         def open_ini(index):
@@ -1010,6 +1015,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
             func_specs.append((n, sites[n]))
     if global_exists:
         func_specs.append(('variable_global_exists', sites['variable_global_exists']))
+    if string_length:
+        func_specs.append(('string_length', sites['string_length']))
     if ini_case:
         for n in ('ini_open', 'ini_close', 'ini_read_real', 'ini_read_string',
                   'ini_key_exists', 'ini_section_exists', 'ini_write_string',
@@ -1109,6 +1116,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                                    + (['one.ini', 'two.ini', 'Options', 'User',
                                        'guest', 'GUEST', '', '../no.ini']
                                       if ini_case else [])
+                                   + (['\u00e9\u6f22\U0001f600e\u0301', '', 'abc']
+                                      if string_length else [])
                                    + names + [v[0] for v in var_specs]
                                    + [b[0] for b in bindings]
                                    + [f[0] for f in func_specs]
@@ -1298,6 +1307,7 @@ if __name__ == '__main__':
             else build_scene(array_ref=True) if sys.argv[2:] == ["--scene-array-ref"]
             else build_scene(array_roundtrip=True) if sys.argv[2:] == ["--scene-array-roundtrip"]
             else build_scene(array_bad_target=True) if sys.argv[2:] == ["--scene-array-bad-target"]
+            else build_scene(string_length=True) if sys.argv[2:] == ["--scene-string-length"]
             else build_scene(upper_bad_arg=True) if sys.argv[2:] == ["--scene-upper-bad-arg"]
             else build_scene(ini_case=sys.argv[2][12:])
                  if sys.argv[2:] in [["--scene-ini-" + case] for case in

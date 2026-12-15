@@ -187,6 +187,11 @@ check "diagnostic: os_get_language call runs through startup" \
     "1" \
     "$(./gmlrun diagnose tests/fixture_os_language.win | grep -c 'diagnostic completed')"
 
+python3 tests/gen_fixture.py tests/fixture_string_length.win --scene-string-length
+check "scene: string_length counts UTF-8 code points instead of bytes" \
+    "1" \
+    "$(./gmlrun scene tests/fixture_string_length.win 41 room | grep -c 'instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=49$')"
+
 python3 tests/gen_fixture.py tests/fixture_upper_bad.win --scene-upper-bad-arg
 
 check "diagnostic: string_upper is registered and rejects a non-string argument" \
