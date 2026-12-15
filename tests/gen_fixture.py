@@ -622,7 +622,7 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                 bad_insn=False, quote_name=False, stack_fail=False,
                 branch_flag=False, branch_magic=False, catalog_call=False,
                 prefixed_script=False, os_language=False,
-                upper_bad_arg=False):
+                upper_bad_arg=False, array_ref=False):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -713,6 +713,10 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
     if unresolved:
         # Synthetic non-catalog name: the report must withhold it.
         ac.pushi16(1); ac.call('fixture_private_sound', 1); ac.popz()
+    if array_ref:
+        # Store through a non-normal reference type byte (0x00); the VM
+        # must stop with VM-36 and report the numeric type and instance.
+        ac.pushi32(1); ac.pop(-1, 'fixture_array_var', rtype=0x00)
     if upper_bad_arg:
         # string_upper needs a string; an integer argument must stop with
         # the builtin-failure code, not convert silently.
@@ -809,6 +813,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                  ('b_count', -1, 1, sites['b_count']),
                  ('g_cc', -5, 2, sites['g_cc']),
                  ('d_count', -1, 3, sites['d_count'])]
+    if array_ref:
+        var_specs.append(('fixture_array_var', -1, 4, sites['fixture_array_var']))
     if link_scale:
         var_specs = [(f'fixture_var_{i}', -5, i, []) for i in range(12000)] + var_specs
 
@@ -1031,7 +1037,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
             rel = a - code_abs
             nxt = 0 if j + 1 == len(addrs) else addrs[j + 1] - a
             code_body[rel + 4:rel + 7] = struct.pack('<i', nxt)[0:3]
-            code_body[rel + 7] = NORMAL
+            # only the array fixture's own variable carries another type
+            code_body[rel + 7] = 0x00 if name == 'fixture_array_var' else NORMAL
         vari_body += struct.pack('<IiiII', name_ptr[name], itype, varid,
                                  len(addrs), addrs[0] if addrs else 0)
     # FUNC with patched chains (same encoding, type byte 0)
@@ -1172,6 +1179,7 @@ if __name__ == '__main__':
             else build_scene(branch_flag=True) if sys.argv[2:] == ["--scene-branch-flag"]
             else build_scene(branch_magic=True) if sys.argv[2:] == ["--scene-branch-magic"]
             else build_scene(prefixed_script=True) if sys.argv[2:] == ["--scene-prefixed-script"]
+            else build_scene(array_ref=True) if sys.argv[2:] == ["--scene-array-ref"]
             else build_scene(upper_bad_arg=True) if sys.argv[2:] == ["--scene-upper-bad-arg"]
             else build_scene(os_language=True) if sys.argv[2:] == ["--scene-os-language"]
             else build_scene(catalog_call=True) if sys.argv[2:] == ["--scene-catalog-call"]

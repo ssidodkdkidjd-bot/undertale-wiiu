@@ -181,7 +181,7 @@ int vm_get_failure(const Vm *vm, VmFailure *out) {
 }
 
 static int vm_fail(Vm *vm, VmErrorCode code, uint32_t pc) {
-    vm->failure = (VmFailure){code, pc, -1, -1, -1, 0, 0, 0};
+    vm->failure = (VmFailure){code, pc, -1, -1, -1, 0, 0, 0, 0, 0};
     snprintf(vm->error, sizeof vm->error, "%s (pc=0x%06x)",
              vm_failure_reason(code), pc);
     return -1;
@@ -189,7 +189,7 @@ static int vm_fail(Vm *vm, VmErrorCode code, uint32_t pc) {
 
 static void vm_clear_error(Vm *vm) {
     vm->error[0] = 0;
-    vm->failure = (VmFailure){VM_ERR_NONE, 0, -1, -1, -1, 0, 0, 0};
+    vm->failure = (VmFailure){VM_ERR_NONE, 0, -1, -1, -1, 0, 0, 0, 0, 0};
 }
 
 static void vm_annotate_entry(Vm *vm, int32_t entry, uint32_t start,
@@ -479,7 +479,10 @@ static int vm_walk_chain16(Vm *vm, uint32_t first, uint32_t occurrences,
             return vm_fail(vm, VM_ERR_CHAIN16_OPCODE, a);
         uint32_t block2 = bk_u32(b, a + 4);
         uint32_t rtype = block2 >> 24;
-        int aux = (kind == SITE_FUNC) ? (rtype != 0) : (rtype != 0xA0);
+        /* aux keeps the raw reference-type byte (bit 8 marks it set) so an
+         * unsupported kind can be reported as a number, never as text. */
+        int aux = (kind == SITE_FUNC) ? (rtype != 0)
+                                      : (rtype != 0xA0 ? (int)(rtype | 0x100u) : 0);
         if (vm_add_site(vm, a + 4, kind, id, aux))
             return -1;
         if (step + 1 == occurrences)
@@ -975,7 +978,12 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
             VmVal v = vm_pop(vm, pc);
             if (vm->error[0]) goto out;
             if (!s) { vm_fail(vm, VM_ERR_UNLINKED_STORE, pc); goto out; }
-            if (s->aux) { vm_fail(vm, VM_ERR_VAR_REFERENCE, pc); goto out; }
+            if (s->aux) {
+                vm_fail(vm, VM_ERR_VAR_REFERENCE, pc);
+                vm->failure.reftype = (uint8_t)(s->aux & 0xFF);
+                vm->failure.inst = inst;
+                goto out;
+            }
             if (inst == -3 || inst == -2) {
                 /* other/all assignment: outside the core model */
             }
@@ -1056,7 +1064,12 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
                 uint32_t ref = pc + 4;
                 const VmSite *s = vm_find_site(vm, ref, SITE_VAR);
                 if (!s) { vm_fail(vm, VM_ERR_UNLINKED_LOAD, pc); goto out; }
-                if (s->aux) { vm_fail(vm, VM_ERR_VAR_REFERENCE, pc); goto out; }
+                if (s->aux) {
+                    vm_fail(vm, VM_ERR_VAR_REFERENCE, pc);
+                    vm->failure.reftype = (uint8_t)(s->aux & 0xFF);
+                    vm->failure.inst = (int16_t)((block >> 8) & 0xFFFF);
+                    goto out;
+                }
                 const char *vname = vm->vars[s->id].name;
                 int argi = vm_argument_index(vname);
                 VmVal v;
