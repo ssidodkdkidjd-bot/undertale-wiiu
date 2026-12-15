@@ -10,7 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define DIAG_MAX_LINES 14
+#define DIAG_MAX_LINES 18
 #define DIAG_LINE_MAX 160
 #define DIAG_MAX_INSTANCES 64
 #define DIAG_FRAMES 60
