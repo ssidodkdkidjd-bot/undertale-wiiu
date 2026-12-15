@@ -624,7 +624,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                 upper_bad_arg=False, array_ref=False,
                 array_roundtrip=False, array_bad_target=False,
                 global_exists=False, random_calls=False, audio_chan=False,
-                steam_status=False, ini_case=None, string_length=False, room_case=None):
+                steam_status=False, ini_case=None, string_length=False, room_case=None,
+                scpt_case=None):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -950,6 +951,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         dest_draw.call('fixture_room_lifecycle_wrong'); dest_draw.popz()
         dest_draw.pushref(0xC2, -5, 'g_room_trace'); dest_draw.ret()
         wrong = forbidden('fixture_outgoing_event_after_request')
+    if scpt_case and scpt_case != 'conflict':
+        names[15] = 'fixture_distinct_code_entry'
     if prefixed_script:
         # Documented naming: the script's CODE entry carries the prefix
         # while the call's FUNC name does not.
@@ -1198,6 +1201,7 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                                       if ini_case else [])
                                    + (['\u00e9\u6f22\U0001f600e\u0301', '', 'abc']
                                       if string_length else [])
+                                   + (['Fixture_Read_Counter'] if scpt_case == 'case' else [])
                                    + names + [v[0] for v in var_specs]
                                    + [b[0] for b in bindings]
                                    + [f[0] for f in func_specs]
@@ -1257,6 +1261,26 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         func_body += struct.pack('<3I', name_ptr[name], len(addrs), addrs[0] if addrs else 0)
     func_body += struct.pack('<I', 0)  # no CodeLocals
 
+    scpt_chunk = b''
+    if scpt_case:
+        resource = 'Fixture_Read_Counter' if scpt_case == 'case' else 'fixture_read_counter'
+        if scpt_case == 'native-conflict':
+            resource = 'draw_sprite'
+        target = {'bad-code': len(names), 'conflict': 5, 'empty': -1}.get(scpt_case, 15)
+        name = name_ptr[resource] if scpt_case != 'bad-name' else 1
+        count = 2 if scpt_case in ('alias', 'duplicate') else 1
+        start = strg_abs + len(strg_body) + 8
+        record = start + 4 + 4 * count
+        ptrs = [record if scpt_case != 'bad-ptr' else start]
+        if count == 2:
+            ptrs.append(record + 8 if scpt_case == 'duplicate' else 0)
+        body = struct.pack('<I', 3 if scpt_case == 'bad-count' else count)
+        body += struct.pack('<' + 'I' * count, *ptrs)
+        body += struct.pack('<Ii', name, target)
+        if scpt_case == 'duplicate':
+            body += struct.pack('<Ii', name, 5)
+        scpt_chunk = chunk(b'SCPT', body)
+
     return chunk(b'FORM', chunk(b'GEN8', bytes(gen8))
                  + chunk(b'CODE', bytes(code_body))
                  + chunk(b'VARI', bytes(vari_body))
@@ -1266,7 +1290,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                  + chunk(b'SPRT', bytes(sprt))
                  + chunk(b'TPAG', bytes(tpag))
                  + chunk(b'TXTR', bytes(txtr))
-                 + chunk(b'STRG', bytes(strg_body)))
+                 + chunk(b'STRG', bytes(strg_body))
+                 + scpt_chunk)
 
 
 def build_startup():
@@ -1399,6 +1424,10 @@ if __name__ == '__main__':
                  if sys.argv[2:] in [["--scene-room-" + case] for case in
                                      ("next", "last", "persistent", "instance-persistent", "reentrant",
                                       "initial-failure")]
+            else build_scene(scpt_case=sys.argv[2][13:])
+                 if sys.argv[2:] in [["--scene-scpt-" + case] for case in
+                                     ("alias", "duplicate", "bad-code", "conflict", "native-conflict",
+                                      "empty", "case", "bad-name", "bad-ptr", "bad-count")]
             else build_scene(steam_status=True) if sys.argv[2:] == ["--scene-steam-status"]
             else build_scene(os_language=True) if sys.argv[2:] == ["--scene-os-language"]
             else build_scene(catalog_call=True) if sys.argv[2:] == ["--scene-catalog-call"]
