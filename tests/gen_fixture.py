@@ -624,7 +624,7 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                 prefixed_script=False, os_language=False,
                 upper_bad_arg=False, array_ref=False,
                 array_roundtrip=False, array_bad_target=False,
-                global_exists=False, random_calls=False):
+                global_exists=False, random_calls=False, audio_chan=False):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -728,6 +728,10 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         # Reference type 0x80 (stack top) is not modelled: stop with VM-36
         # and report the numeric type and instance field.
         ac.pushi32(1); ac.pop_doc(-1, 'fixture_stack_var', 0x25, 0x80)
+    if audio_chan:
+        # The setter stores and validates a channel count (unit-tested in C);
+        # here the call only has to resolve and run.
+        ac.pushi32(16); ac.call('audio_channel_num', 1); ac.popz()
     if random_calls:
         # Every documented random family member once; ranges are asserted in
         # the C unit test, here the calls only have to resolve and run.
@@ -953,6 +957,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         func_specs.append(('fixture_private_sound', sites['fixture_private_sound']))
     if upper_bad_arg:
         func_specs.append(('string_upper', sites['string_upper']))
+    if audio_chan:
+        func_specs.append(('audio_channel_num', sites['audio_channel_num']))
     if random_calls:
         for n, a in (('randomize', 0), ('irandom', 1), ('random', 1),
                      ('irandom_range', 2), ('random_range', 2)):
@@ -1230,6 +1236,7 @@ if __name__ == '__main__':
             else build_scene(branch_flag=True) if sys.argv[2:] == ["--scene-branch-flag"]
             else build_scene(branch_magic=True) if sys.argv[2:] == ["--scene-branch-magic"]
             else build_scene(prefixed_script=True) if sys.argv[2:] == ["--scene-prefixed-script"]
+            else build_scene(audio_chan=True) if sys.argv[2:] == ["--scene-audio-chan"]
             else build_scene(random_calls=True) if sys.argv[2:] == ["--scene-random"]
             else build_scene(global_exists=True) if sys.argv[2:] == ["--scene-global-exists"]
             else build_scene(array_ref=True) if sys.argv[2:] == ["--scene-array-ref"]

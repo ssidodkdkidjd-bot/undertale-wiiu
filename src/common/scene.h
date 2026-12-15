@@ -11,6 +11,7 @@
 #define GML_SCENE_H
 
 #include "gmlvm.h"
+#include "gmlaudio.h"
 
 #define SCENE_MAX_OBJECTS 8
 #define SCENE_MAX_FRAMES 600
@@ -89,6 +90,7 @@ typedef struct {
     uint32_t *count;
     uint32_t *dropped;
     uint32_t color;
+    GmlAudio audio;  /* shared by this run, not the process */
 } SceneDrawSink;
 
 int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink);

@@ -6,10 +6,11 @@ gmlrun: $(SRC) src/common/*.h
 	$(CC) $(CFLAGS) -o $@ $(SRC) -lm -lz
 
 .PHONY: test clean
-test: gmlrun build-tests/diag-input build-tests/gmlstr build-tests/gmlrand
+test: gmlrun build-tests/diag-input build-tests/gmlstr build-tests/gmlrand build-tests/gmlaudio
 	./build-tests/diag-input
 	./build-tests/gmlstr
 	./build-tests/gmlrand
+	./build-tests/gmlaudio
 	python3 tests/gen_fixture.py tests/fixture.win
 	sh tests/run_tests.sh
 	python3 tests/test_probe.py
@@ -28,5 +29,9 @@ build-tests/gmlrand: tests/test_gmlrand.c src/common/gmlrand.h
 	mkdir -p build-tests
 	$(CC) $(CFLAGS) -o $@ tests/test_gmlrand.c
 
+build-tests/gmlaudio: tests/test_gmlaudio.c src/common/gmlaudio.h
+	mkdir -p build-tests
+	$(CC) $(CFLAGS) -o $@ tests/test_gmlaudio.c
+
 clean:
-	rm -f gmlrun tests/fixture.win build-tests/diag-input
+	rm -f gmlrun tests/fixture.win build-tests/diag-input build-tests/gmlaudio

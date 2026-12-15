@@ -138,7 +138,12 @@ check "diagnostic: prefixed-script fixture completes 60 frames" \
 
 python3 tests/gen_fixture.py tests/fixture_os_language.win --scene-os-language
 
+python3 tests/gen_fixture.py tests/fixture_audio_chan.win --scene-audio-chan
 python3 tests/gen_fixture.py tests/fixture_random.win --scene-random
+
+check "diagnostic: audio_channel_num call runs through startup" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_audio_chan.win | grep -c 'diagnostic completed')"
 
 check "diagnostic: random family calls run through startup" \
     "1" \
