@@ -110,7 +110,17 @@ check "diagnostic: unresolved call stops at the create stage" \
 
 check "diagnostic: report never carries game strings" \
     "0" \
-    "$(./gmlrun diagnose tests/fixture_diag_unresolved.win | grep -c 'audio_play_sound')"
+    "$(./gmlrun diagnose tests/fixture_diag_unresolved.win | grep -c 'fixture_private_sound')"
+
+python3 tests/gen_fixture.py tests/fixture_catalog_call.win --scene-catalog-call
+
+check "diagnostic: public catalog builtin is named in the report" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_catalog_call.win | grep -c 'failed: unresolved builtin: audio_play_sound')"
+
+check "diagnostic: catalog builtin keeps the structured code line" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_catalog_call.win | grep -c 'VM-22: CODE 0, pc=0x000254, opcode=0xd9')"
 
 check "diagnostic: archive without a startup room stops at room stage" \
     "1" \
