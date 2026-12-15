@@ -181,13 +181,17 @@ int dw_room_def(const DwFile *dw, uint32_t index, DwRoomDef *out) {
         return -1;
     const Buf *b = &dw->file;
     uint32_t rec = bk_u32(b, dw->room_list_off + index * 4u);
-    if (!bk_in(b, rec, 84) || rec < dw->room_list_off + dw->room_count * 4u)
+    const DwChunk *rm = dw_chunk(dw, "ROOM");
+    if (!rm || rec < dw->room_list_off + dw->room_count * 4u ||
+        rec > rm->offset + rm->size || rm->offset + rm->size - rec < 84)
         return -2;
     out->name = bk_u32(b, rec);
     out->caption = bk_u32(b, rec + 4);
     out->width = bk_u32(b, rec + 8);
     out->height = bk_u32(b, rec + 12);
     out->speed = bk_u32(b, rec + 16);
+    out->persistent = bk_u32(b, rec + 20);
+    out->creation_code_id = bk_i32(b, rec + 32);
     out->obj_list_off = bk_u32(b, rec + 48);
     return 0;
 }
@@ -199,10 +203,25 @@ int dw_startup_room(const DwFile *dw) {
     return idx < dw->room_count ? (int)idx : -1;
 }
 
+int dw_next_room(const DwFile *dw, int32_t current) {
+    int next = -1, seen = 0;
+    for (uint32_t i = 0; i < dw->room_order_count; ++i) {
+        uint32_t idx = bk_u32(&dw->file, dw->room_order_off + i * 4u);
+        if (idx != (uint32_t)current) continue;
+        if (seen++ || i + 1 >= dw->room_order_count) return -1;
+        uint32_t following = bk_u32(&dw->file, dw->room_order_off + (i + 1) * 4u);
+        if (following >= dw->room_count || following == idx) return -1;
+        next = (int)following;
+    }
+    return next;
+}
+
 uint32_t dw_room_instance_count(const DwFile *dw, const DwRoomDef *room) {
     const Buf *b = &dw->file;
     const DwChunk *rm = dw_chunk(dw, "ROOM");
-    if (!rm || !bk_in(b, room->obj_list_off, 4))
+    if (!rm || room->obj_list_off < rm->offset ||
+        room->obj_list_off > rm->offset + rm->size ||
+        rm->offset + rm->size - room->obj_list_off < 4u)
         return 0;
     uint32_t n = bk_u32(b, room->obj_list_off);
     if (n > (rm->offset + rm->size - room->obj_list_off - 4u) / 4u)
@@ -216,7 +235,9 @@ int dw_room_instance(const DwFile *dw, const DwRoomDef *room, uint32_t index,
     if (index >= dw_room_instance_count(dw, room))
         return -1;
     uint32_t rec = bk_u32(b, room->obj_list_off + 4 + 4 * index);
-    if (!bk_in(b, rec, 40)) /* v16: 36-byte record + one extra word */
+    const DwChunk *rm = dw_chunk(dw, "ROOM");
+    if (!rm || rec < rm->offset || rec > rm->offset + rm->size ||
+        rm->offset + rm->size - rec < 40u) /* v16: 36 bytes + one word */
         return -2;
     out->x = bk_i32(b, rec);
     out->y = bk_i32(b, rec + 4);
@@ -250,6 +271,31 @@ int dw_objt_event_code(const DwFile *dw, const DwObjDef *obj,
     if (!bk_in(b, list, 8) || !bk_u32(b, list))
         return -1;
     return event_code_at(dw, bk_u32(b, list + 4));
+}
+
+int dw_objt_event_single_action(const DwFile *dw, const DwObjDef *obj,
+                                uint32_t type, uint32_t subtype, int *code) {
+    const Buf *b = &dw->file;
+    const DwChunk *oj = dw_chunk(dw, "OBJT");
+    *code = -1;
+    if (!oj || type >= 13 || !bk_in(b, obj->events_off, 56) ||
+        bk_u32(b, obj->events_off) != 13u) return -1;
+    uint32_t end = oj->offset + oj->size;
+    uint32_t list = bk_u32(b, obj->events_off + 4 + 4 * type);
+    if (list < oj->offset || list > end || end - list < 4) return -1;
+    uint32_t count = bk_u32(b, list);
+    if (count > (end - list - 4) / 4) return -1;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t e = bk_u32(b, list + 4 + 4 * i);
+        if (e < oj->offset || e > end || end - e < 8) return -1;
+        if (bk_u32(b, e) != subtype) continue;
+        if (*code >= 0 || bk_u32(b, e + 4) != 1 || end - e < 12) return -1;
+        uint32_t action = bk_u32(b, e + 8);
+        if (action < oj->offset || action > end || end - action < 56) return -1;
+        *code = event_code_at(dw, e);
+        if (*code < 0) return -1;
+    }
+    return 0;
 }
 
 int dw_objt_event_code_subtype(const DwFile *dw, const DwObjDef *obj,
