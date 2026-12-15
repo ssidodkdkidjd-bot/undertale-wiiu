@@ -320,6 +320,16 @@ object are supported: each placement gets a VM instance slot whose self
 placing instance's context. Globals stay shared. Event code returns a
 status value by synthetic contract.
 
+Before the first Step, the binary scene runner and startup diagnostic
+execute each placed instance's Game Start event (Other type 7, subtype 2)
+in the initial GEN8 room, once per run, after the Create and placement
+creation code of all instances. The
+[GMS manual's event order](https://www.hitscan.org/dadiospice/000_using%20gamemaker/events/index.html)
+and the public format corrections' Other subtype list describe those two
+pieces. No event is dispatched on an explicit placement-only plan or in a
+non-first room. One-off room creation code and Room Start are still outside
+this subset.
+
 Within a frame, each object's Step and Draw lists dispatch in the
 documented subtype order (public corrections wiki: Step 1 begin, 0
 normal, 2 end; Draw 72 begin, 0 normal, 73 end), not in list order.
