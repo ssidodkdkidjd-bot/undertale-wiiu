@@ -161,6 +161,12 @@ check "scene: global array element round trips through pop and push" \
     "$(printf '  instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=83\n  instance 100004: object 0 create=1 step=41 draw=41 cc_calls=1 status=183')" \
     "$(./gmlrun scene tests/fixture_array_rt.win 41 room | grep -E 'instance 10000[14]:')"
 
+python3 tests/gen_fixture.py tests/fixture_global_exists.win --scene-global-exists
+
+check "scene: variable_global_exists is true for a stored global and false for a missing one" \
+    "$(printf '  instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=82\n  instance 100004: object 0 create=1 step=41 draw=41 cc_calls=1 status=182')" \
+    "$(./gmlrun scene tests/fixture_global_exists.win 41 room | grep -E 'instance 10000[14]:')"
+
 check "diagnostic: array roundtrip fixture completes 60 frames" \
     "1" \
     "$(./gmlrun diagnose tests/fixture_array_rt.win | grep -c 'diagnostic completed')"

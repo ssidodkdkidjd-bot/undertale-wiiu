@@ -58,6 +58,7 @@ VmVal vm_real(double d);
 VmVal vm_int(int64_t i);
 VmVal vm_cstr(Vm *vm, const char *s); /* heap copy */
 int vm_get_error(const Vm *vm, char *buf, size_t n);
+int vm_global_exists(const Vm *vm, const char *name);
 
 /* Diagnostic codes carry no archive-supplied text. Keep existing numbers
    stable; append new codes instead of reusing them. */
