@@ -320,6 +320,50 @@ int dw_objt_event_code_subtype(const DwFile *dw, const DwObjDef *obj,
     return -1;
 }
 
+int dw_scpt_count(const DwFile *dw, uint32_t *count) {
+    const DwChunk *c = NULL;
+    *count = 0;
+    for (int i = 0; i < dw->nchunks; ++i) {
+        if (memcmp(dw->chunks[i].name, "SCPT", 4)) continue;
+        if (c) return -1;
+        c = &dw->chunks[i];
+    }
+    if (!c) return 0;
+    if (c->size < 4) return -1;
+    *count = bk_u32(&dw->file, c->offset);
+    return *count <= (c->size - 4u) / 4u ? 0 : -1;
+}
+
+int dw_scpt_def(const DwFile *dw, uint32_t count, uint32_t index,
+                 const char **name, int32_t *code) {
+    *name = NULL;
+    *code = -1;
+    const DwChunk *sc = dw_chunk(dw, "SCPT"), *st = dw_chunk(dw, "STRG");
+    const Buf *b = &dw->file;
+    if (!sc || !st || sc->size < 4 || count > (sc->size - 4u) / 4u ||
+        index >= count) return -1;
+    uint32_t first = sc->offset + 4u + 4u * count;
+    uint32_t end = sc->offset + sc->size;
+    uint32_t rec = bk_u32(b, sc->offset + 4u + 4u * index);
+    if (!rec) return 0;
+    if (rec < first || rec > end || end - rec < 8u) return -1;
+    uint32_t ptr = bk_u32(b, rec);
+    if (st->size < 4 || dw->strg_count > (st->size - 4u) / 4u) return -1;
+    uint32_t strings = st->offset + 4u + 4u * dw->strg_count;
+    uint32_t str_end = st->offset + st->size;
+    if (ptr < 4u || ptr - 4u < strings || ptr >= str_end) return -1;
+    uint32_t len = bk_u32(b, ptr - 4u);
+    if (!len || len >= str_end - ptr || b->data[ptr + len] ||
+        memchr(b->data + ptr, 0, len)) return -1;
+    int32_t target = bk_i32(b, rec + 4u);
+    DwCodeEntry entry;
+    if (target < -1 || (target >= 0 && dw_code_entry(dw, (uint32_t)target, &entry)))
+        return -1;
+    *name = (const char *)b->data + ptr;
+    *code = target;
+    return 0;
+}
+
 int dw_codelocals_def(const DwFile *dw, uint32_t index, DwCodeLocals *out) {
     if (index >= dw->codelocals_count || !dw->codelocals_off)
         return -1;

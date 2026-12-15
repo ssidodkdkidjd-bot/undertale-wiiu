@@ -203,6 +203,24 @@ check "diagnostic: transition failure does not report completed transition" \
 check "diagnostic: Room End cannot request a reentrant transition" "1" \
     "$(./gmlrun diagnose tests/fixture_transition_reentrant.win | grep -c 'VM-63:')"
 
+for scpt_case in alias duplicate bad-code conflict native-conflict empty case bad-name bad-ptr bad-count; do
+    python3 tests/gen_fixture.py "tests/fixture_scpt_$scpt_case.win" "--scene-scpt-$scpt_case"
+done
+check "scene: exact SCPT alias reaches its CODE target" "1" \
+    "$(./gmlrun scene tests/fixture_scpt_alias.win 41 room | grep -c 'instance 100004: object 0 create=1 step=41 draw=41 cc_calls=1 status=142$')"
+for scpt_case in duplicate conflict native-conflict; do
+    check "diagnostic: ambiguous SCPT $scpt_case is rejected" "1" \
+        "$(./gmlrun diagnose "tests/fixture_scpt_$scpt_case.win" | grep -c 'VM-67:')"
+done
+for scpt_case in bad-code bad-name bad-ptr bad-count; do
+    check "diagnostic: malformed SCPT $scpt_case is rejected" "1" \
+        "$(./gmlrun diagnose "tests/fixture_scpt_$scpt_case.win" | grep -c 'VM-66:')"
+done
+check "diagnostic: no-code SCPT mapping is not executed" "1" \
+    "$(./gmlrun diagnose tests/fixture_scpt_empty.win | grep -c 'call resource: SCPT name has no code')"
+check "diagnostic: case mismatch is not an SCPT alias" "1" \
+    "$(./gmlrun diagnose tests/fixture_scpt_case.win | grep -c 'call resource: no exact SCPT match')"
+
 python3 tests/gen_fixture.py tests/fixture_os_language.win --scene-os-language
 
 python3 tests/gen_fixture.py tests/fixture_audio_chan.win --scene-audio-chan

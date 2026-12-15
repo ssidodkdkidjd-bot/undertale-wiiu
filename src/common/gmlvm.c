@@ -42,6 +42,11 @@ typedef struct {
 } VmSite;
 
 typedef struct {
+    const char *name; /* borrowed from validated STRG data */
+    int32_t code;
+} VmScriptAlias;
+
+typedef struct {
     char *name;
     int min_args;
     VmBuiltinFn fn;
@@ -88,6 +93,8 @@ struct Vm {
 
     VmFunc *funcs;
     int nfuncs, func_cap;
+    VmScriptAlias *aliases;
+    uint32_t alias_count;
 
     char *heap;      /* produced strings */
     size_t heap_used, heap_cap;
@@ -204,6 +211,9 @@ const char *vm_failure_reason(VmErrorCode code) {
     case VM_ERR_ROOM_SCOPE: return "room change outside supported event scope";
     case VM_ERR_ROOM_NEXT: return "no unambiguous next room in GEN8 order";
     case VM_ERR_ROOM_CREATION_SELF: return "room creation code cannot use implicit instance state";
+    case VM_ERR_SCPT_MALFORMED: return "malformed SCPT resource metadata";
+    case VM_ERR_SCPT_AMBIGUOUS: return "ambiguous SCPT script resource";
+    case VM_ERR_SCPT_LIMIT: return "SCPT resource table exceeds runner capacity";
     default: return "VM operation failed without a reason code";
     }
 }
@@ -214,7 +224,7 @@ int vm_get_failure(const Vm *vm, VmFailure *out) {
 }
 
 static int vm_fail(Vm *vm, VmErrorCode code, uint32_t pc) {
-    vm->failure = (VmFailure){code, pc, -1, -1, -1, 0, 0, 0, 0, 0};
+    vm->failure = (VmFailure){ .code = code, .pc = pc, .entry = -1, .opcode = -1, .builtin = -1 };
     snprintf(vm->error, sizeof vm->error, "%s (pc=0x%06x)",
              vm_failure_reason(code), pc);
     return -1;
@@ -222,7 +232,7 @@ static int vm_fail(Vm *vm, VmErrorCode code, uint32_t pc) {
 
 static void vm_clear_error(Vm *vm) {
     vm->error[0] = 0;
-    vm->failure = (VmFailure){VM_ERR_NONE, 0, -1, -1, -1, 0, 0, 0, 0, 0};
+    vm->failure = (VmFailure){ .entry = -1, .opcode = -1, .builtin = -1 };
 }
 
 static void vm_annotate_entry(Vm *vm, int32_t entry, uint32_t start,
@@ -307,6 +317,7 @@ void vm_destroy(Vm *vm) {
     for (int i = 0; i < vm->nfuncs; i++) free(vm->funcs[i].name);
     free(vm->vars);
     free(vm->funcs);
+    free(vm->aliases);
     free(vm->sites);
     free(vm->heap);
     free(vm->arr);
@@ -454,6 +465,63 @@ static int32_t vm_find_script_code(DwFile *dw, const char *name) {
     return vm_find_code_exact(dw, buf);
 }
 
+static int alias_compare(const void *a, const void *b) {
+    const VmScriptAlias *aa = a, *bb = b;
+    return strcmp(aa->name, bb->name);
+}
+
+static int vm_parse_aliases(Vm *vm) {
+    uint32_t count;
+    if (dw_scpt_count(vm->dw, &count)) return vm_fail(vm, VM_ERR_SCPT_MALFORMED, 0);
+    if (!count) return 0;
+    if (count > VM_FUNCS_MAX) return vm_fail(vm, VM_ERR_SCPT_LIMIT, 0);
+    VmScriptAlias *all = calloc(count, sizeof *all);
+    if (!all) return vm_fail(vm, VM_ERR_FUNC_ALLOC, 0);
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const char *name;
+        int32_t code;
+        if (dw_scpt_def(vm->dw, count, i, &name, &code)) {
+            free(all);
+            return vm_fail(vm, VM_ERR_SCPT_MALFORMED, 0);
+        }
+        if (name) all[n++] = (VmScriptAlias){name, code};
+    }
+    qsort(all, n, sizeof *all, alias_compare);
+    for (uint32_t i = 1; i < n; ++i) {
+        if (!alias_compare(&all[i - 1], &all[i])) {
+            free(all);
+            return vm_fail(vm, VM_ERR_SCPT_AMBIGUOUS, 0);
+        }
+    }
+    free(vm->aliases);
+    vm->aliases = all;
+    vm->alias_count = n;
+    return 0;
+}
+
+static const VmScriptAlias *vm_find_alias(const Vm *vm, const char *name) {
+    if (!vm->alias_count) return NULL;
+    const VmScriptAlias key = {name, -1};
+    return bsearch(&key, vm->aliases, vm->alias_count, sizeof key, alias_compare);
+}
+
+/* The explicit resource mapping and an existing name-based match must
+   agree if both have code. Do not treat a missing mapping as executable. */
+static int vm_find_v16_call(Vm *vm, const char *name, int32_t *out) {
+    int32_t by_name = vm_find_script_code(vm->dw, name);
+    const VmScriptAlias *alias = vm_find_alias(vm, name);
+    if (alias && alias->code >= 0) {
+        if (by_name >= 0 && alias->code != by_name)
+            return vm_fail(vm, VM_ERR_SCPT_AMBIGUOUS, 0);
+        for (int i = 0; i < vm->nfuncs; ++i)
+            if (vm->funcs[i].fn && !strcmp(vm->funcs[i].name, name))
+                return vm_fail(vm, VM_ERR_SCPT_AMBIGUOUS, 0);
+    }
+    *out = alias && alias->code >= 0 ? alias->code : by_name;
+    return 0;
+}
+
 static int vm_finish_link(Vm *vm) {
     if (vm->nsites > 1) {
         qsort(vm->sites, (size_t)vm->nsites, sizeof *vm->sites, vm_compare_sites);
@@ -549,6 +617,7 @@ int vm_link(Vm *vm) {
     if (vm_check_code_version(vm)) return -1;
     DwFile *dw = vm->dw;
     if (dw->code_version == 16) {
+        if (vm_parse_aliases(vm)) return -1;
         if (!dw->vari_count && !dw->func_count) {
             vm->linked_done = 1; /* stays on the reference-free subset */
             return 0;
@@ -560,7 +629,8 @@ int vm_link(Vm *vm) {
             const char *fname = dw_str(dw, rd.name);
             if (!fname)
                 return vm_fail(vm, VM_ERR_FUNC_NAME, i);
-            int32_t code_index = vm_find_script_code(dw, fname);
+            int32_t code_index;
+            if (vm_find_v16_call(vm, fname, &code_index)) return -1;
             int id = vm_add_func(vm, fname, 0, 0, 0, code_index);
             if (id < 0)
                 return -1;
@@ -859,6 +929,8 @@ static int vm_invoke_func(Vm *vm, int func_id, int self_inst,
     }
     vm_fail(vm, VM_ERR_UNRESOLVED_FUNCTION, pc);
     vm->failure.builtin = (int16_t)vm_public_builtin_index(f->name);
+    if (vm->dw->code_version == 16)
+        vm->failure.scpt = vm_find_alias(vm, f->name) ? 2 : 1;
     /* Name-free facts only: shape of the call, never its text. */
     vm->failure.name_len = (uint16_t)strlen(f->name);
     vm->failure.argc = (int16_t)argc;
@@ -1391,6 +1463,11 @@ int vm_call_script(Vm *vm, const char *name, const VmVal *args, int argc,
     int fid = -1;
     for (int i = 0; i < vm->nfuncs; i++)
         if (strcmp(vm->funcs[i].name, name) == 0) { fid = i; break; }
+    if (fid < 0 && vm->dw->code_version == 16 && vm_find_alias(vm, name)) {
+        int32_t code;
+        if (vm_find_v16_call(vm, name, &code)) return -1;
+        if (code >= 0) fid = vm_add_func(vm, name, 0, 0, 0, code);
+    }
     if (fid < 0) {
         /* also allow calling a code entry directly by name */
         for (uint32_t c = 0; c < vm->dw->code_count; c++) {
