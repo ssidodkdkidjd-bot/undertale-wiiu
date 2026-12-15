@@ -398,3 +398,27 @@ an empty string for this empty document. An open while already open and
 reads or close without an open document are rejected. No INI files are
 loaded, created, modified or persisted. Write, delete and open-from-string
 functions remain unsupported.
+
+## Bounded room change
+
+The [legacy manual for room_goto_next](https://www.hitscan.org/dadiospice/002_reference/rooms/room_goto_next.html)
+puts the change at the end of the calling event. The runner queues a
+successor from the GEN8 room order in a Step or Draw event, finishes
+that event (including nested scripts), and changes rooms before any
+remaining outgoing-frame event. The destination starts its frame events
+on the next runner iteration.
+
+The [legacy event order](https://www.hitscan.org/dadiospice/000_using%20gamemaker/events/index.html)
+and [Other event definitions](https://www.hitscan.org/dadiospice/000_using%20gamemaker/events/other%20event.html)
+cover Room End on outgoing instances, and destination Create, placement
+code, room creation code, and Room Start. Game Start is not repeated.
+Room code runs without an implicit instance; this subset rejects attempts
+to use implicit instance state there. The runner preserves global scalars
+and arrays and drops outgoing instance storage. The original two-room
+fixture checks the event order and the storage boundary.
+
+This subset permits one transition, only from a dispatched Step or Draw
+event. Reentrant requests, absent successors, persistent rooms or instances,
+capped or empty placement lists, inherited destination behavior, and
+unsupported lifecycle event layouts stop explicitly. No filesystem access
+is added.
