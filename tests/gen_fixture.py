@@ -624,7 +624,7 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                 upper_bad_arg=False, array_ref=False,
                 array_roundtrip=False, array_bad_target=False,
                 global_exists=False, random_calls=False, audio_chan=False,
-                steam_status=False, ini_case=None, string_length=False):
+                steam_status=False, ini_case=None, string_length=False, room_case=None):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -897,6 +897,59 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
              'objD_Create', 'objD_BeginStep', 'objD_Step', 'objD_EndStep',
              'objD_DrawBegin', 'objD_Draw', 'objD_DrawEnd',
              'gml_RoomCC_boost', 'fixture_read_counter', 'objB_GameStart']
+    if room_case:
+        def make(name):
+            code = A16(len(builders)); builders.append(code); names.append(name)
+            return code
+        def digit(code, n):
+            code.pushref(0xC2, -5, 'g_room_trace'); code.pushi32(10); code.mul()
+            code.pushi32(n); code.add(); code.pop(-5, 'g_room_trace')
+        def effect(name, n):
+            code = make(name); digit(code, n); code.pushi16(0); code.ret()
+            return code.index
+        def forbidden(name):
+            code = make(name); code.call('fixture_room_lifecycle_wrong')
+            code.popz(); code.pushi16(0); code.ret()
+            return code.index
+        initial = make('fixture_initial_room_start'); initial.pushi32(9)
+        initial.pop(-5, 'g_room_trace')
+        initial.pushi32(11); initial.pushi16(-5); initial.pushi16(3)
+        initial.pop_doc(0, 'fixture_room_global_array', 0x25, 0x00)
+        initial.pushi32(1); initial.pushi16(-1); initial.pushi16(3)
+        initial.pop_doc(0, 'fixture_room_self_array', 0x25, 0x00)
+        initial.pushi16(0); initial.ret()
+        req = make('gml_Script_fixture_request_next')
+        req.call('room_goto_next'); req.popz(); digit(req, 1)
+        req.pushi16(0); req.ret()
+        request_step = make('fixture_step_requests_room')
+        request_step.call('fixture_request_next'); request_step.popz()
+        digit(request_step, 2); request_step.pushi16(0); request_step.ret()
+        end_a = effect('fixture_room_end_a', 3)
+        if room_case == 'reentrant':
+            end_b = make('fixture_room_end_reentrant')
+            end_b.call('room_goto_next'); end_b.popz(); end_b.pushi16(0); end_b.ret()
+            end_b = end_b.index
+        else:
+            end_b = effect('fixture_room_end_b', 4)
+        dest_create = effect('fixture_destination_create', 5)
+        dest_place = effect('fixture_destination_placement', 6)
+        dest_room = effect('fixture_destination_room_code', 7)
+        dest_start = effect('fixture_destination_room_start', 8)
+        dest_draw = make('fixture_destination_draw')
+        dest_draw.pushref(0xC2, -5, 'g_room_trace')
+        # The outgoing Create set a_count in slot 0; destination slot 0 is fresh.
+        dest_draw.pushref(0xC3, -1, 'a_count'); dest_draw.add()
+        dest_draw.pushi16(-5); dest_draw.pushi16(3)
+        dest_draw.pushref(0xC3, 0, 'fixture_room_global_array', rtype=0x00)
+        dest_draw.add(); dest_draw.pushi32(11); dest_draw.sub()
+        dest_draw.pushi16(-1); dest_draw.pushi16(3)
+        dest_draw.pushref(0xC3, 0, 'fixture_room_self_array', rtype=0x00)
+        dest_draw.add(); dest_draw.pushi32(912345678)
+        dest_draw.buf += bytes((0, 3, 0x22, 0x15))  # compare equal
+        dest_draw.buf += bytes((4, 0, 0, 0xB7))  # skip 2-word call + pop if equal
+        dest_draw.call('fixture_room_lifecycle_wrong'); dest_draw.popz()
+        dest_draw.pushref(0xC2, -5, 'g_room_trace'); dest_draw.ret()
+        wrong = forbidden('fixture_outgoing_event_after_request')
     if prefixed_script:
         # Documented naming: the script's CODE entry carries the prefix
         # while the call's FUNC name does not.
@@ -905,6 +958,10 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                  ('b_count', -1, 1, sites['b_count']),
                  ('g_cc', -5, 2, sites['g_cc']),
                  ('d_count', -1, 3, sites['d_count'])]
+    if room_case:
+        var_specs.append(('g_room_trace', -5, 6, sites['g_room_trace']))
+        var_specs.append(('fixture_room_global_array', -5, 7, sites['fixture_room_global_array']))
+        var_specs.append(('fixture_room_self_array', -1, 8, sites['fixture_room_self_array']))
     if array_ref:
         var_specs.append(('fixture_stack_var', -1, 4, sites['fixture_stack_var']))
     if global_exists:
@@ -917,7 +974,10 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
     # documented GEN8 tail: NumberCount + Numbers = the room order list
     gen8 = bytearray(128)
     gen8[1] = 16
-    gen8 += struct.pack('<3I', 2, *(range(2) if swap_rooms else (1, 0)))
+    if room_case == 'last':
+        gen8 += struct.pack('<2I', 1, 1)
+    else:
+        gen8 += struct.pack('<3I', 2, *(range(2) if swap_rooms else (1, 0)))
 
     # ---- OBJT with verified events sections ----
     # (name, [(event type, subtype, code index), ...]) - objD lists its
@@ -929,6 +989,12 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                 ('objD', [(0, 0, 7),
                           (3, 0, 9), (3, 2, 10), (3, 1, 8),
                           (8, 0, 12), (8, 73, 13), (8, 72, 11)])]
+    if room_case:
+        bindings[0] = ('objA', [(0, 0, 0), (3, 0, request_step.index), (8, 0, wrong),
+                                 (7, 4, initial.index), (7, 5, end_a)])
+        bindings[1] = ('objB', [(0, 0, 3), (3, 0, wrong), (7, 5, end_b)])
+        bindings[3] = ('objD', [(0, 0, dest_create), (8, 0, dest_draw.index),
+                                 (7, 2, wrong), (7, 4, dest_start)])
     nobj = len(bindings)
     hdr = 4 + 4 * nobj
     rec_stride = 136  # 44 prefix + 36 physics + 56 events header
@@ -941,6 +1007,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
     for i, (objname, codes) in enumerate(bindings):
         rec = recs_abs_rel + i * rec_stride
         struct.pack_into('<i', objt, rec + 24, -1)  # parent
+        if room_case == 'instance-persistent' and i == 1:
+            struct.pack_into('<I', objt, rec + 20, 1)
         struct.pack_into('<i', objt, rec + 28, -1)  # texture mask
         struct.pack_into('<I', objt, rec + 8, 1)    # visible
         ev = rec + 80
@@ -1003,6 +1071,9 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                   ('draw_rectangle', sites['draw_rectangle']),
                   ('draw_sprite', sites['draw_sprite']),
                   ('fixture_read_counter', sites['fixture_read_counter'])]
+    if room_case:
+        for n in ('room_goto_next', 'fixture_request_next', 'fixture_room_lifecycle_wrong'):
+            func_specs.append((n, sites[n]))
     if unresolved:
         func_specs.append(('fixture_private_sound', sites['fixture_private_sound']))
     if upper_bad_arg:
@@ -1048,6 +1119,9 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         [(30, 40, 0, 100001, -1), (50, 60, 1, 100002, 6),
          (90, 100, 0, 100004, 14)],  # second objA placement, boosted
     ]
+    if room_case:
+        instances = [[(10, 20, 3, 100001, dest_place)],
+                     [(30, 40, 0, 100001, -1), (50, 60, 1, 100002, -1)]]
     room_hdr = 4 + 4 * len(instances)
     room_rec = 84
     lists_rel = room_hdr + room_rec * len(instances)
@@ -1060,6 +1134,12 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         rec = room_hdr + room_rec * i
         struct.pack_into('<I', room, 4 + 4 * i, room_abs + rec)
         struct.pack_into('<3I', room, rec + 8, 640, 480, 30)
+        room_code = dest_room if room_case and i == 0 else -1
+        if room_case == 'initial-failure' and i == 1:
+            room_code = wrong
+        struct.pack_into('<i', room, rec + 32, room_code)
+        if room_case == 'persistent' and i == 1:
+            struct.pack_into('<I', room, rec + 20, 1)
         struct.pack_into('<I', room, rec + 48, room_abs + cur)
         struct.pack_into('<I', room, cur, len(insts))
         cur += 4
@@ -1160,6 +1240,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
             code_body[rel + 4:rel + 7] = struct.pack('<i', nxt)[0:3]
             # only the array fixture's own variable carries another type
             code_body[rel + 7] = {'fixture_array_var': 0x00,
+                                  'fixture_room_global_array': 0x00,
+                                  'fixture_room_self_array': 0x00,
                                   'fixture_stack_var': 0x80}.get(name, NORMAL)
         vari_body += struct.pack('<IiiII', name_ptr[name], itype, varid,
                                  len(addrs), addrs[0] if addrs else 0)
@@ -1313,6 +1395,10 @@ if __name__ == '__main__':
                  if sys.argv[2:] in [["--scene-ini-" + case] for case in
                                      ("reads", "double", "closed", "path", "type", "write",
                                       "arity", "section", "key", "default")]
+            else build_scene(room_case=sys.argv[2][13:])
+                 if sys.argv[2:] in [["--scene-room-" + case] for case in
+                                     ("next", "last", "persistent", "instance-persistent", "reentrant",
+                                      "initial-failure")]
             else build_scene(steam_status=True) if sys.argv[2:] == ["--scene-steam-status"]
             else build_scene(os_language=True) if sys.argv[2:] == ["--scene-os-language"]
             else build_scene(catalog_call=True) if sys.argv[2:] == ["--scene-catalog-call"]
