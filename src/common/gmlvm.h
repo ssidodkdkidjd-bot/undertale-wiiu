@@ -121,6 +121,9 @@ typedef struct {
     int16_t opcode;    /* instruction family byte if known, or -1 */
     int16_t builtin;   /* public-builtin catalog index for
                           VM_ERR_UNRESOLVED_FUNCTION, or -1 */
+    uint16_t name_len; /* unresolved call: name length only */
+    int16_t argc;      /* unresolved call: argument count at the site */
+    uint8_t prefixed;  /* unresolved call: name has the script prefix */
 } VmFailure;
 
 int vm_get_failure(const Vm *vm, VmFailure *out);
