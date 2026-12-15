@@ -69,8 +69,10 @@ int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink) {
 }
 
 static int place_explicit(const ScenePlan *plan, SceneResult *out) {
-    for (uint32_t i = 0; i < plan->placement_count; i++)
+    for (uint32_t i = 0; i < plan->placement_count; i++) {
         out->objects[i].object_index = plan->placements[i].object_index;
+        out->objects[i].creation_code = -1;
+    }
     return 0;
 }
 
@@ -127,9 +129,11 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
     out->count = (uint32_t)n;
     for (uint32_t i = 0; i < out->count; i++) {
         SceneObjectResult *res = &out->objects[i];
-        for (uint32_t j = 0; j < i; j++)
-            if (out->objects[j].object_index == res->object_index)
-                goto done; /* duplicate object: one instance per object */
+        /* one VM instance slot per placement: several placements of the
+           same object keep isolated self-variable state */
+        int slot = vm_instance_add(vm, (int32_t)(res->instance_id
+                                                 ? res->instance_id : i + 1));
+        if (slot < 0) goto done;
         DwObjDef obj;
         if (dw_objt_def(dw, res->object_index, &obj)) goto done;
         res->create_code = dw_objt_event_code(dw, &obj, SCENE_EVENT_CREATE);
@@ -141,13 +145,14 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
         res->draw_end_code = dw_objt_event_code_subtype(dw, &obj, SCENE_EVENT_DRAW, 73);
         if (res->create_code >= 0) {
             VmVal ret = vm_int(0);
-            if (vm_call_code(vm, res->create_code, NULL, 0, &ret)) goto done;
+            if (vm_call_code_self(vm, res->create_code, slot, NULL, 0, &ret)) goto done;
             res->create_calls++;
         }
-        /* documented GML order: instance creation code runs after Create */
+        /* documented GML order: instance creation code runs after Create,
+           in the instance's context */
         if (res->creation_code >= 0) {
             VmVal ret = vm_int(0);
-            if (vm_call_code(vm, res->creation_code, NULL, 0, &ret)) goto done;
+            if (vm_call_code_self(vm, res->creation_code, slot, NULL, 0, &ret)) goto done;
             res->cc_calls++;
         }
     }
@@ -161,7 +166,7 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
             for (int k = 0; k < 3; k++) {
                 if (steps[k] >= 0) {
                     VmVal ret = vm_int(0);
-                    if (vm_call_code(vm, steps[k], NULL, 0, &ret)) goto done;
+                    if (vm_call_code_self(vm, steps[k], (int)i, NULL, 0, &ret)) goto done;
                     res->step_calls++;
                 }
             }
@@ -174,7 +179,7 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
             for (int k = 0; k < 3; k++) {
                 if (draws[k] >= 0) {
                     VmVal ret = vm_int(0);
-                    if (vm_call_code(vm, draws[k], NULL, 0, &ret)) goto done;
+                    if (vm_call_code_self(vm, draws[k], (int)i, NULL, 0, &ret)) goto done;
                     res->draw_calls++;
                     if (k == 1)
                         res->draw_status = vm_to_int(vm, ret);
