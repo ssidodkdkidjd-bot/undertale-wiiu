@@ -253,9 +253,13 @@ static void run_roomscene_selftest(StartupScene *scene) {
           ok && sr.objects[0].draw_status == 42
           && sr.objects[2].object_index == sr.objects[0].object_index
           && sr.objects[2].draw_status == 142);
-    check("room draw statuses are 42 and 206",
+    check("Game Start runs once after instance creation code",
+          ok && sr.objects[0].game_start_calls == 0
+          && sr.objects[1].game_start_calls == 1
+          && sr.objects[2].game_start_calls == 0);
+    check("room draw statuses are 42 and 207",
           ok && sr.objects[0].draw_status == 42
-          && sr.objects[1].draw_status == 206);
+          && sr.objects[1].draw_status == 207);
     scene->scene_pass = scene->scene_pass && ok
         && sr.objects[1].cc_calls == 1;
     /* Capture the placed instances for the on-screen room view. */
@@ -293,8 +297,8 @@ static void run_roomscene_selftest(StartupScene *scene) {
           ok && sr.draw_cmds[1].a[0] == 42 && sr.draw_cmds[1].a[1] == 10
           && sr.draw_cmds[1].a[2] == 72 && sr.draw_cmds[1].a[3] == 40
           && sr.draw_cmds[1].a[4] == 0
-          && sr.draw_cmds[5].a[0] == 56 && sr.draw_cmds[5].a[1] == 80
-          && sr.draw_cmds[5].a[2] == 86 && sr.draw_cmds[5].a[3] == 110
+          && sr.draw_cmds[5].a[0] == 57 && sr.draw_cmds[5].a[1] == 80
+          && sr.draw_cmds[5].a[2] == 87 && sr.draw_cmds[5].a[3] == 110
           && sr.draw_cmds[5].a[4] == 0);
     check("second placement draws from its own counter",
           ok && sr.draw_cmds[7].a[0] == 142 && sr.draw_cmds[7].a[1] == 10

@@ -618,7 +618,7 @@ def png_rgba(rows):
             + chunk_(b'IDAT', zlib.compress(raw)) + chunk_(b'IEND', b''))
 
 
-def build_scene(unresolved=False, link_scale=False):
+def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap_rooms=False):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -682,10 +682,10 @@ def build_scene(unresolved=False, link_scale=False):
             self.buf += bytes((2 | 5 << 4, inst & 0xFF, (inst >> 8) & 0xFF, 0x45))
             self.buf += bytes((0, 0, 0, rtype))
 
-    builders = [A16(i) for i in range(16)]
+    builders = [A16(i) for i in range(17)]
     ac, ast, adr, bc, bst, bdr, cc = builders[:7]
     dcr, dbst, dst, dest, dbdr, ddr, dedr = builders[7:14]
-    ccb, get_counter = builders[14:]
+    ccb, get_counter, game_start = builders[14:]
     ac.pushi32(1); ac.pop(-1, 'a_count')
     if unresolved:
         ac.pushi16(1); ac.call('audio_play_sound', 1); ac.popz()
@@ -715,6 +715,13 @@ def build_scene(unresolved=False, link_scale=False):
     bdr.call('draw_rectangle', 5); bdr.popz()
     bdr.pushref(0xC3, -1, 'b_count'); bdr.ret()
     cc.pushi32(1); cc.pop(-5, 'g_cc'); cc.pushi16(0); cc.ret()
+    # Only the initial room dispatches this. Reading the placement's
+    # global distinguishes running before vs. after its creation code.
+    if unresolved_start:
+        game_start.call('fixture_missing_start'); game_start.popz()
+    game_start.pushref(0xC3, -1, 'b_count')
+    game_start.pushref(0xC2, -5, 'g_cc'); game_start.add()
+    game_start.pop(-1, 'b_count'); game_start.pushi16(0); game_start.ret()
     # boost creation code: runs in the placing instance's context, so two
     # placements of objA diverge (42 vs 142) iff instance state is
     # isolated
@@ -747,7 +754,7 @@ def build_scene(unresolved=False, link_scale=False):
              'objB_Create', 'objB_Step', 'objB_Draw', 'gml_RoomCC_test',
              'objD_Create', 'objD_BeginStep', 'objD_Step', 'objD_EndStep',
              'objD_DrawBegin', 'objD_Draw', 'objD_DrawEnd',
-             'gml_RoomCC_boost', 'fixture_read_counter']
+             'gml_RoomCC_boost', 'fixture_read_counter', 'objB_GameStart']
     var_specs = [('a_count', -1, 0, sites['a_count']),
                  ('b_count', -1, 1, sites['b_count']),
                  ('g_cc', -5, 2, sites['g_cc']),
@@ -758,14 +765,14 @@ def build_scene(unresolved=False, link_scale=False):
     # documented GEN8 tail: NumberCount + Numbers = the room order list
     gen8 = bytearray(128)
     gen8[1] = 16
-    gen8 += struct.pack('<2I', 2, 1) + struct.pack('<I', 0)  # order: [1, 0]
+    gen8 += struct.pack('<3I', 2, *(range(2) if swap_rooms else (1, 0)))
 
     # ---- OBJT with verified events sections ----
     # (name, [(event type, subtype, code index), ...]) - objD lists its
     # Step subtypes as [0, 2, 1] and Draw as [0, 73, 72], shuffled
     # against the documented begin/normal/end execution order.
     bindings = [('objA', [(0, 0, 0), (3, 0, 1), (8, 0, 2)]),
-                ('objB', [(0, 0, 3), (3, 0, 4), (8, 0, 5)]),
+                ('objB', [(0, 0, 3), (3, 0, 4), (8, 0, 5), (7, 2, 16)]),
                 ('objC', None),
                 ('objD', [(0, 0, 7),
                           (3, 0, 9), (3, 2, 10), (3, 1, 8),
@@ -846,6 +853,8 @@ def build_scene(unresolved=False, link_scale=False):
                   ('fixture_read_counter', sites['fixture_read_counter'])]
     if unresolved:
         func_specs.append(('audio_play_sound', sites['audio_play_sound']))
+    if unresolved_start:
+        func_specs.append(('fixture_missing_start', sites['fixture_missing_start']))
     if link_scale:
         func_specs = [(f'fixture_func_{i}', []) for i in range(512)] + func_specs
     func_len = 4 + 12 * len(func_specs) + 4
@@ -1095,6 +1104,8 @@ if __name__ == '__main__':
             else build_scene() if sys.argv[2:] == ["--scene"]
             else build_scene(unresolved=True) if sys.argv[2:] == ["--scene-unresolved"]
             else build_scene(link_scale=True) if sys.argv[2:] == ["--scene-link-scale"]
+            else build_scene(unresolved_start=True) if sys.argv[2:] == ["--scene-unresolved-start"]
+            else build_scene(swap_rooms=True) if sys.argv[2:] == ["--scene-nonfirst"]
             else build())
     path = sys.argv[1] if len(sys.argv) > 1 else 'tests/fixture.win'
     with open(path, 'wb') as f:

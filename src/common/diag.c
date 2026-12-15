@@ -48,7 +48,7 @@ static void diag_stop(DiagReport *r, int stage, const char *fmt, ...) {
 
 static void diag_vm_stop(DiagReport *r, Vm *vm, int stage, const char *what,
                          uint32_t a, int32_t b) {
-    char eb[160], san[160];
+    char eb[160] = "event dispatch failed", san[160];
     vm_get_error(vm, eb, sizeof eb);
     diag_sanitize(san, sizeof san, eb);
     diag_stop(r, stage, "%s %u (object %d) failed: %s", what, a, (int)b, san);
@@ -165,6 +165,13 @@ int diag_run(const void *data, size_t size, DiagReport *out) {
         }
     }
     diag_line(out, "create: %u instances created", n);
+
+    for (uint32_t i = 0; i < n; i++) {
+        if (scene_game_start(&dw, vm, (uint32_t)objects[i], slots[i]) < 0) {
+            diag_vm_stop(out, vm, 4, "game start: instance", i, objects[i]);
+            goto done;
+        }
+    }
 
     for (uint32_t f = 0; f < DIAG_FRAMES; f++) {
         for (uint32_t i = 0; i < n; i++) {

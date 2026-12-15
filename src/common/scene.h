@@ -34,6 +34,8 @@ typedef struct {
 #define SCENE_EVENT_CREATE 0
 #define SCENE_EVENT_STEP 3
 #define SCENE_EVENT_DRAW 8
+#define SCENE_EVENT_OTHER 7
+#define SCENE_OTHER_GAME_START 2
 
 typedef struct {
     uint32_t object_index; /* into the OBJT table */
@@ -58,7 +60,7 @@ typedef struct {
     int32_t create_code, step_code, draw_code; /* CODE indexes, -1 absent */
     int32_t step_begin_code, step_end_code, draw_begin_code, draw_end_code;
     int32_t creation_code;  /* CODE index, -1 absent */
-    uint32_t create_calls, step_calls, draw_calls, cc_calls;
+    uint32_t create_calls, game_start_calls, step_calls, draw_calls, cc_calls;
     int64_t draw_status;
 } SceneObjectResult;
 
@@ -72,6 +74,11 @@ typedef struct {
 } SceneResult;
 
 int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out);
+
+/* Run a placed instance's Game Start event. Caller must already have
+   created all instances and be entering the initial room. Returns 1
+   if dispatched, 0 if absent, -1 on failure. */
+int scene_game_start(DwFile *dw, Vm *vm, uint32_t object_index, int slot);
 
 /* Draw-API command sink used by the draw builtins; the diagnostic owns
    a small one so draw_set_color/draw_rectangle/draw_sprite resolve the
