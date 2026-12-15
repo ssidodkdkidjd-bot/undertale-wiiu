@@ -71,7 +71,7 @@ def build(events_offset=80, bad_action=False, bad_instance=False,
     struct.pack_into('<i', objt_body, action_rec - objt_abs + 44, -1)
 
     # ---- ROOM: pointer-table instances; the +36 extra word carries the
-    # given value (0xFFFFFFFF mirrors the checked archive) ----
+    # synthetic value supplied to this fixture ----
     room_abs = objt_abs + len(objt_body) + 8
     rec_abs = room_abs + 8
     list_abs = rec_abs + 84
@@ -129,8 +129,7 @@ class RoomLayoutTests(unittest.TestCase):
         self.assertNotIn('Create', proc.stdout)
 
     def test_extra_word_value_is_not_required(self):
-        # 0xFFFFFFFF was verified for one checked archive only; another
-        # value must still be consistent, and is reported as an aggregate.
+        # The checker accepts a different extra word and reports it in aggregate.
         proc = self.exercise(build(extra_word=0))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         report = json.loads(proc.stdout)
