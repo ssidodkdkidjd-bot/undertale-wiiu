@@ -148,6 +148,7 @@ const char *vm_failure_reason(VmErrorCode code) {
     case VM_ERR_INSTANCE_SLOT: return "bad instance slot";
     case VM_ERR_SCRIPT_NOT_FOUND: return "no such script [name withheld]";
     case VM_ERR_BUILTIN_FAILED: return "builtin call failed";
+    case VM_ERR_BRANCH_MAGIC: return "popenv exit magic branch not supported";
     default: return "VM operation failed without a reason code";
     }
 }
@@ -756,10 +757,21 @@ static uint32_t vm_insn_size(uint32_t word) {
     }
 }
 
+/* The public format corrections document the branch displacement as a
+   signed 23-bit word count: bit 23 is a flag (the popenv with-loop exit
+   marker), not the sign bit. Negative displacements keep bits 23 and 22
+   set, so Int24 and Int23 two's-complement agree for them; the readings
+   differ exactly when exactly one of bits 22/23 is set, which is the
+   corrected case. */
 static int64_t vm_branch_target(uint32_t word, uint32_t pc) {
-    const uint32_t raw = word & 0xFFFFFFu;
-    const int32_t delta = (int32_t)raw - ((raw & 0x800000u) ? 0x1000000 : 0);
+    const uint32_t raw = word & 0x7FFFFFu;
+    const int32_t delta = (int32_t)raw - ((raw & 0x400000u) ? 0x800000 : 0);
     return (int64_t)pc + (int64_t)delta * 4;
+}
+
+/* The documented popenv exit magic carries no branch target. */
+static int vm_branch_is_magic(uint32_t word) {
+    return (word & 0xFFFFFFu) == 0xF00000u;
 }
 
 /* Reference-free v16 subset, without VM references or game APIs. These are
@@ -829,7 +841,8 @@ static int vm_validate_code(Vm *vm, const DwCodeEntry *ce) {
     for (uint32_t pc = start; pc < end;) {
         uint32_t word = bk_u32(b, pc);
         uint32_t op = word >> 24;
-        if (op == 0xB6 || op == 0xB7 || op == 0xB8) {
+        if ((op == 0xB6 || op == 0xB7 || op == 0xB8)
+            && !vm_branch_is_magic(word)) {
             const int64_t target = vm_branch_target(word, pc);
             if (target < start || target > end || !boundary[(target - start) / 4u]) {
                 rc = vm_fail(vm, VM_ERR_BRANCH_BOUNDARY, pc);
@@ -955,6 +968,10 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
             if (vm->error[0]) goto out;
             break;
         case 0xB6: { /* b */
+            if (vm_branch_is_magic(block)) {
+                vm_fail(vm, VM_ERR_BRANCH_MAGIC, pc);
+                goto out;
+            }
             pc = (uint32_t)vm_branch_target(block, pc);
             if (pc < ce.code_offset || pc > end) {
                 vm_fail(vm, VM_ERR_BRANCH_RANGE, pc);
@@ -967,6 +984,10 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
             if (vm->error[0]) goto out;
             int t = vm_truth(vm, v);
             if ((op == 0xB7 && t) || (op == 0xB8 && !t)) {
+                if (vm_branch_is_magic(block)) {
+                    vm_fail(vm, VM_ERR_BRANCH_MAGIC, pc);
+                    goto out;
+                }
                 pc = (uint32_t)vm_branch_target(block, pc);
                 if (pc < ce.code_offset || pc > end) {
                     vm_fail(vm, VM_ERR_BRANCH_RANGE, pc);

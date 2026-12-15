@@ -154,7 +154,7 @@ Opcodes (bytecode 15):
     0x9C ret    [pad,pad,type,op]                  return pop()
     0x9D exit   [pad,pad,type,op]                  return no value
     0x9E popz   [pad,pad,type,op]                  discard pop()
-    0xB6 b      [off0,off1,off2,op]                pc += off*4 (signed i24)
+    0xB6 b      [off0,off1,off2,op]                pc += off*4 (signed i23, see below)
     0xB7 bt     [off0,off1,off2,op]                if pop() != 0: pc += off*4
     0xB8 bf     [off0,off1,off2,op]                if pop() == 0: pc += off*4
     0xBA pushenv [off0,off1,off2,op]
@@ -175,8 +175,12 @@ InstanceType and block2 is the reference block.
 Operand order for binary ops: push a, push b, op  computes  a OP b
 (b is popped first).
 
-Branch offsets are signed 24-bit, counted in 4-byte blocks, relative to the
-branch instruction's own address.
+Branch offsets are counted in 4-byte blocks, relative to the branch
+instruction's own address. The public format corrections document the
+displacement as signed 23-bit: bit 23 is a flag (the popenv with-loop exit
+marker), not the sign bit. Negative offsets keep bits 23 and 22 set, so
+signed-24-bit and signed-23-bit readings agree for them. The low-24 value
+0xF00000 is the popenv exit magic and carries no branch target.
 
 Known open items (to pin down when the user runs real-file probes on their own
 legally-owned copy, or from more spec reading):

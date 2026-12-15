@@ -111,6 +111,7 @@ typedef enum {
     VM_ERR_INSTANCE_SLOT = 46,
     VM_ERR_SCRIPT_NOT_FOUND = 47,
     VM_ERR_BUILTIN_FAILED = 48,
+    VM_ERR_BRANCH_MAGIC = 49,
 } VmErrorCode;
 
 typedef struct {

@@ -619,7 +619,8 @@ def png_rgba(rows):
 
 
 def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap_rooms=False,
-                bad_insn=False, quote_name=False, stack_fail=False):
+                bad_insn=False, quote_name=False, stack_fail=False,
+                branch_flag=False, branch_magic=False):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -637,7 +638,12 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
     Create; quote_name calls an unimplemented function whose synthetic
     name carries a quote; stack_fail pops from an empty stack in
     objA's Create. Each exercises one structured VM failure code
-    without any archive-supplied text in the report. """
+    without any archive-supplied text in the report. branch_flag
+    encodes objA's Create branch with the documented Int23 flag bit
+    set over a wrong write, so only flag-aware decoding keeps the
+    expected counter; branch_magic uses the popenv exit magic, which
+    validates without a target and stops execution with its own
+    structured code. """
     def chunk(tag, data):
         return struct.pack('<4sI', tag, len(data)) + data
 
@@ -678,6 +684,15 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         def ret(self, t=2):
             self.buf += bytes((0, 0, t, 0x9C))
 
+        def branch_flag(self, off):
+            # Documented Int23 displacement with the bit-23 flag set:
+            # Int24 decoding reads this as a huge negative offset.
+            self.buf += bytes((off & 0xFF, (off >> 8) & 0xFF,
+                               ((off >> 16) & 0x7F) | 0x80, 0xB6))
+
+        def branch_magic(self):
+            self.buf += bytes((0, 0, 0xF0, 0xB6))
+
         def pushref(self, op, inst, name, rtype=NORMAL):
             self._site(name)
             self.buf += bytes((inst & 0xFF, (inst >> 8) & 0xFF, 5, op))
@@ -701,6 +716,11 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         ac.pushi16(1); ac.call("fixture_unimplemented'quoted", 1); ac.popz()
     if stack_fail:
         ac.popz()  # nothing was pushed: underflow at this pc
+    if branch_flag:
+        ac.branch_flag(5)  # skip the 4-word wrong write below
+        ac.pushi32(99); ac.pop(-1, 'a_count')
+    if branch_magic:
+        ac.branch_magic()
     ac.pushi16(0); ac.ret()
     ast.pushref(0xC3, -1, 'a_count'); ast.pushi32(1); ast.add()
     ast.pop(-1, 'a_count'); ast.pushi16(0); ast.ret()
@@ -1124,6 +1144,8 @@ if __name__ == '__main__':
             else build_scene(bad_insn=True) if sys.argv[2:] == ["--scene-bad-insn"]
             else build_scene(quote_name=True) if sys.argv[2:] == ["--scene-quote-name"]
             else build_scene(stack_fail=True) if sys.argv[2:] == ["--scene-stack-fail"]
+            else build_scene(branch_flag=True) if sys.argv[2:] == ["--scene-branch-flag"]
+            else build_scene(branch_magic=True) if sys.argv[2:] == ["--scene-branch-magic"]
             else build())
     path = sys.argv[1] if len(sys.argv) > 1 else 'tests/fixture.win'
     with open(path, 'wb') as f:
