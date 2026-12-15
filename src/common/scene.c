@@ -1,9 +1,11 @@
+#include "gmlrand.h"
 #include "gmlstr.h"
 #include "scene.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* Documented GameMaker draw API surface, minimal: draw_set_color,
    draw_rectangle and draw_sprite. Commands are recorded during the Draw
@@ -112,8 +114,62 @@ static int bn_variable_global_exists(Vm *vm, const VmVal *args, int argc,
     return 0;
 }
 
+/* Random family, ranges per the public manual: randomize() reseeds from the
+   wall clock; random(n) a float in [0, n]; irandom(n) an integer in [0, n];
+   the range forms are inclusive at both ends. */
+static uint64_t scene_rng_state = 0x853C49E6748FEA9BULL;
+
+static int bn_randomize(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                        void *ctx) {
+    (void)args; (void)argc; (void)ctx;
+    scene_rng_state = (uint64_t)time(NULL) * 0x9E3779B97F4A7C15ULL
+                    + 0x853C49E6748FEA9BULL;
+    *ret = vm_int(0);
+    return 0;
+}
+
+static int bn_random(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                     void *ctx) {
+    (void)ctx;
+    if (argc < 1) return -1;
+    *ret = vm_real(gml_rng_unit(&scene_rng_state) * vm_to_real(vm, args[0]));
+    return 0;
+}
+
+static int bn_irandom(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                      void *ctx) {
+    (void)ctx;
+    if (argc < 1) return -1;
+    *ret = vm_int(gml_rng_irandom(&scene_rng_state, vm_to_int(vm, args[0])));
+    return 0;
+}
+
+static int bn_random_range(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                           void *ctx) {
+    (void)ctx;
+    if (argc < 2) return -1;
+    double a = vm_to_real(vm, args[0]), b = vm_to_real(vm, args[1]);
+    *ret = vm_real(a + (b - a) * gml_rng_unit(&scene_rng_state));
+    return 0;
+}
+
+static int bn_irandom_range(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                            void *ctx) {
+    (void)ctx;
+    if (argc < 2) return -1;
+    *ret = vm_int(gml_rng_irandom_range(&scene_rng_state,
+                                        vm_to_int(vm, args[0]),
+                                        vm_to_int(vm, args[1])));
+    return 0;
+}
+
 int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink) {
-    return vm_register_builtin(vm, "variable_global_exists", 1,
+    return vm_register_builtin(vm, "randomize", 0, bn_randomize, 0)
+        || vm_register_builtin(vm, "random", 1, bn_random, 0)
+        || vm_register_builtin(vm, "irandom", 1, bn_irandom, 0)
+        || vm_register_builtin(vm, "random_range", 2, bn_random_range, 0)
+        || vm_register_builtin(vm, "irandom_range", 2, bn_irandom_range, 0)
+        || vm_register_builtin(vm, "variable_global_exists", 1,
                                bn_variable_global_exists, 0)
         || vm_register_builtin(vm, "os_get_language", 0, bn_os_get_language, 0)
         || vm_register_builtin(vm, "string_upper", 1, bn_string_upper, 0)
