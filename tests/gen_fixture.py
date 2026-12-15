@@ -682,9 +682,10 @@ def build_scene(unresolved=False):
             self.buf += bytes((2 | 5 << 4, inst & 0xFF, (inst >> 8) & 0xFF, 0x45))
             self.buf += bytes((0, 0, 0, rtype))
 
-    builders = [A16(i) for i in range(14)]
+    builders = [A16(i) for i in range(16)]
     ac, ast, adr, bc, bst, bdr, cc = builders[:7]
-    dcr, dbst, dst, dest, dbdr, ddr, dedr = builders[7:]
+    dcr, dbst, dst, dest, dbdr, ddr, dedr = builders[7:14]
+    ccb, get_counter = builders[14:]
     ac.pushi32(1); ac.pop(-1, 'a_count')
     if unresolved:
         ac.pushi16(1); ac.call('audio_play_sound', 1); ac.popz()
@@ -714,6 +715,12 @@ def build_scene(unresolved=False):
     bdr.call('draw_rectangle', 5); bdr.popz()
     bdr.pushref(0xC3, -1, 'b_count'); bdr.ret()
     cc.pushi32(1); cc.pop(-5, 'g_cc'); cc.pushi16(0); cc.ret()
+    # boost creation code: runs in the placing instance's context, so two
+    # placements of objA diverge (42 vs 142) iff instance state is
+    # isolated
+    get_counter.pushref(0xC3, -1, 'a_count'); get_counter.ret()
+    ccb.call('fixture_read_counter'); ccb.pushi32(100); ccb.add()
+    ccb.pop(-1, 'a_count'); ccb.pushi16(0); ccb.ret()
     # objD: one instance var, seven entries. Create sets d = 0; each
     # frame the documented subtype order runs begin (+1), normal (*2),
     # end (+100) steps, then begin (*10), normal (return d), end
@@ -735,7 +742,8 @@ def build_scene(unresolved=False):
     names = ['objA_Create', 'objA_Step', 'objA_Draw',
              'objB_Create', 'objB_Step', 'objB_Draw', 'gml_RoomCC_test',
              'objD_Create', 'objD_BeginStep', 'objD_Step', 'objD_EndStep',
-             'objD_DrawBegin', 'objD_Draw', 'objD_DrawEnd']
+             'objD_DrawBegin', 'objD_Draw', 'objD_DrawEnd',
+             'gml_RoomCC_boost', 'fixture_read_counter']
     var_specs = [('a_count', -1, 0, sites['a_count']),
                  ('b_count', -1, 1, sites['b_count']),
                  ('g_cc', -5, 2, sites['g_cc']),
@@ -828,7 +836,8 @@ def build_scene(unresolved=False):
     vari_len = 12 + 20 * len(var_specs)
     func_specs = [('draw_set_color', sites['draw_set_color']),
                   ('draw_rectangle', sites['draw_rectangle']),
-                  ('draw_sprite', sites['draw_sprite'])]
+                  ('draw_sprite', sites['draw_sprite']),
+                  ('fixture_read_counter', sites['fixture_read_counter'])]
     if unresolved:
         func_specs.append(('audio_play_sound', sites['audio_play_sound']))
     func_len = 4 + 12 * len(func_specs) + 4
@@ -839,7 +848,8 @@ def build_scene(unresolved=False):
     room_abs = objt_abs + len(objt) + 8
     instances = [  # room -> [(x, y, object_id, instance_id, creation_code)]
         [(10, 20, 2, 100000, -1), (70, 80, 3, 100003, -1)],
-        [(30, 40, 0, 100001, -1), (50, 60, 1, 100002, 6)],
+        [(30, 40, 0, 100001, -1), (50, 60, 1, 100002, 6),
+         (90, 100, 0, 100004, 14)],  # second objA placement, boosted
     ]
     room_hdr = 4 + 4 * len(instances)
     room_rec = 84
