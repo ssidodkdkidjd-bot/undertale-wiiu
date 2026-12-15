@@ -623,7 +623,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                 branch_flag=False, branch_magic=False, catalog_call=False,
                 prefixed_script=False, os_language=False,
                 upper_bad_arg=False, array_ref=False,
-                array_roundtrip=False, array_bad_target=False):
+                array_roundtrip=False, array_bad_target=False,
+                global_exists=False):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -701,6 +702,9 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
             self.buf += bytes((inst & 0xFF, (inst >> 8) & 0xFF, 5, op))
             self.buf += bytes((0, 0, 0, rtype))
 
+        def pushstr(self, index):
+            self.buf += bytes((0, 0, 6, 0xC0)) + struct.pack('<i', index)
+
         def pop_doc(self, inst, name, types, rtype):
             # Documented layout: instance int16 low, TypePair byte, opcode.
             self._site(name)
@@ -724,6 +728,14 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         # Reference type 0x80 (stack top) is not modelled: stop with VM-36
         # and report the numeric type and instance field.
         ac.pushi32(1); ac.pop_doc(-1, 'fixture_stack_var', 0x25, 0x80)
+    if global_exists:
+        # g_probe is stored, fixture_missing_global never is. STRG indexes 0
+        # and 1 hold those two names (all_names is ordered for this flag).
+        ac.pushi16(5); ac.pop(-5, 'g_probe')
+        ac.pushstr(0); ac.call('variable_global_exists', 1)
+        ac.pushi32(40); ac.add()
+        ac.pushstr(1); ac.call('variable_global_exists', 1); ac.add()
+        ac.pop(-1, 'a_count')
     if array_roundtrip:
         # arr[3] = 42 on the global scope, then a_count = arr[3].
         ac.pushi16(42); ac.pushi16(-5); ac.pushi16(3)
@@ -833,6 +845,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                  ('d_count', -1, 3, sites['d_count'])]
     if array_ref:
         var_specs.append(('fixture_stack_var', -1, 4, sites['fixture_stack_var']))
+    if global_exists:
+        var_specs.append(('g_probe', -5, 5, sites['g_probe']))
     if array_roundtrip or array_bad_target:
         var_specs.append(('fixture_array_var', -1, 4, sites['fixture_array_var']))
     if link_scale:
@@ -931,6 +945,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         func_specs.append(('fixture_private_sound', sites['fixture_private_sound']))
     if upper_bad_arg:
         func_specs.append(('string_upper', sites['string_upper']))
+    if global_exists:
+        func_specs.append(('variable_global_exists', sites['variable_global_exists']))
     if os_language:
         func_specs.append(('os_get_language', sites['os_get_language']))
         func_specs.append(('os_get_region', sites['os_get_region']))
@@ -1017,7 +1033,9 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
 
     strg_abs = txtr_abs + txtr_len + 8
 
-    all_names = list(dict.fromkeys(names + [v[0] for v in var_specs]
+    all_names = list(dict.fromkeys((['g_probe', 'fixture_missing_global']
+                                    if global_exists else [])
+                                   + names + [v[0] for v in var_specs]
                                    + [b[0] for b in bindings]
                                    + [f[0] for f in func_specs]
                                    + ['spr_test', 'room0', 'room1']))
@@ -1200,6 +1218,7 @@ if __name__ == '__main__':
             else build_scene(branch_flag=True) if sys.argv[2:] == ["--scene-branch-flag"]
             else build_scene(branch_magic=True) if sys.argv[2:] == ["--scene-branch-magic"]
             else build_scene(prefixed_script=True) if sys.argv[2:] == ["--scene-prefixed-script"]
+            else build_scene(global_exists=True) if sys.argv[2:] == ["--scene-global-exists"]
             else build_scene(array_ref=True) if sys.argv[2:] == ["--scene-array-ref"]
             else build_scene(array_roundtrip=True) if sys.argv[2:] == ["--scene-array-roundtrip"]
             else build_scene(array_bad_target=True) if sys.argv[2:] == ["--scene-array-bad-target"]
