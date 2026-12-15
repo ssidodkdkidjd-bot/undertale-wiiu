@@ -82,6 +82,7 @@ struct Vm {
 
     uint32_t budget;
     char error[160];
+    VmFailure failure;
     int linked_done; /* vm_link completed (idempotent) */
     int v16_linked;  /* v16 reference tables linked with the verified model */
 
@@ -97,9 +98,85 @@ VmVal vm_real(double d) { VmVal v; v.tag = VT_F64; v.f = d; v.i = 0; v.s = 0; re
 VmVal vm_int(int64_t i) { VmVal v; v.tag = VT_I32; v.f = 0; v.i = i; v.s = 0; return v; }
 static VmVal vm_undef(void) { VmVal v; v.tag = VT_UNDEF; v.f = 0; v.i = 0; v.s = 0; return v; }
 
-static int vm_fail(Vm *vm, const char *msg, uint32_t pc) {
-    snprintf(vm->error, sizeof vm->error, "%s (pc=0x%06x)", msg, pc);
+const char *vm_failure_reason(VmErrorCode code) {
+    switch (code) {
+    case VM_ERR_VAR_LIMIT: return "variable table limit reached";
+    case VM_ERR_VAR_ALLOC: return "variable table allocation failed";
+    case VM_ERR_VAR_NAME_ALLOC: return "variable name allocation failed";
+    case VM_ERR_FUNC_LIMIT: return "function table limit reached";
+    case VM_ERR_FUNC_ALLOC: return "function table allocation failed";
+    case VM_ERR_FUNC_NAME_ALLOC: return "function name allocation failed";
+    case VM_ERR_SITE_LIMIT: return "reference site limit reached";
+    case VM_ERR_SITE_ALLOC: return "reference site allocation failed";
+    case VM_ERR_SITE_DUPLICATE: return "duplicate reference site";
+    case VM_ERR_CHAIN_RANGE: return "reference chain out of bounds";
+    case VM_ERR_CODE_MISSING: return "no supported CODE entries available";
+    case VM_ERR_VERSION: return "VM accepts v15 or v16 only";
+    case VM_ERR_CHAIN16_RANGE: return "v16 reference chain out of bounds";
+    case VM_ERR_CHAIN16_OPCODE: return "v16 reference site opcode mismatch";
+    case VM_ERR_CHAIN16_SHORT: return "v16 reference chain ended early";
+    case VM_ERR_FUNC_NAME: return "bad v16 FUNC name";
+    case VM_ERR_VAR_ENTRY: return "bad VARI entry";
+    case VM_ERR_VAR_NAME: return "bad VARI name";
+    case VM_ERR_STACK_OVERFLOW: return "stack overflow";
+    case VM_ERR_STACK_UNDERFLOW: return "stack underflow";
+    case VM_ERR_INSTANCE_ALLOC: return "instance state allocation failed";
+    case VM_ERR_UNRESOLVED_FUNCTION: return "unresolved function [name withheld]";
+    case VM_ERR_BINOP: return "bad binop";
+    case VM_ERR_TRUNCATED_INSN: return "truncated instruction";
+    case VM_ERR_SCRIPT_LIMIT: return "script too large";
+    case VM_ERR_BOUNDARY_ALLOC: return "could not allocate instruction map";
+    case VM_ERR_LINKED_INSN: return "instruction outside the linked v16 subset";
+    case VM_ERR_UNLINKED_INSN: return "instruction outside the reference-free v16 subset";
+    case VM_ERR_TRUNCATED_OPERAND: return "truncated instruction operand";
+    case VM_ERR_UNSUPPORTED_INSN: return "unsupported instruction";
+    case VM_ERR_BRANCH_BOUNDARY: return "branch target is not an instruction boundary";
+    case VM_ERR_CODE_ENTRY: return "bad code entry";
+    case VM_ERR_CALL_DEPTH: return "call depth exceeded";
+    case VM_ERR_BUDGET: return "instruction budget exhausted";
+    case VM_ERR_UNLINKED_STORE: return "unlinked variable store";
+    case VM_ERR_VAR_REFERENCE: return "unsupported variable reference type";
+    case VM_ERR_BRANCH_RANGE: return "branch out of range";
+    case VM_ERR_UNLINKED_LOAD: return "unlinked variable load";
+    case VM_ERR_STRING_INDEX: return "bad string literal index";
+    case VM_ERR_PUSH_TYPE: return "unsupported push type";
+    case VM_ERR_UNLINKED_CALL: return "unlinked call site";
+    case VM_ERR_FUNC_REFERENCE: return "unsupported function reference type";
+    case VM_ERR_BREAK: return "break opcode hit";
+    case VM_ERR_OPCODE: return "unknown opcode";
+    case VM_ERR_CODE_INDEX: return "bad code entry index";
+    case VM_ERR_INSTANCE_SLOT: return "bad instance slot";
+    case VM_ERR_SCRIPT_NOT_FOUND: return "no such script [name withheld]";
+    case VM_ERR_BUILTIN_FAILED: return "builtin call failed";
+    default: return "VM operation failed without a reason code";
+    }
+}
+
+int vm_get_failure(const Vm *vm, VmFailure *out) {
+    *out = vm->failure;
+    return out->code != VM_ERR_NONE;
+}
+
+static int vm_fail(Vm *vm, VmErrorCode code, uint32_t pc) {
+    vm->failure = (VmFailure){code, pc, -1, -1};
+    snprintf(vm->error, sizeof vm->error, "%s (pc=0x%06x)",
+             vm_failure_reason(code), pc);
     return -1;
+}
+
+static void vm_clear_error(Vm *vm) {
+    vm->error[0] = 0;
+    vm->failure = (VmFailure){VM_ERR_NONE, 0, -1, -1};
+}
+
+static void vm_annotate_entry(Vm *vm, int32_t entry, uint32_t start,
+                              uint32_t end) {
+    VmFailure *f = &vm->failure;
+    if (f->code == VM_ERR_NONE || f->entry >= 0) return;
+    f->entry = entry;
+    if (f->pc >= start && f->pc < end && end - f->pc >= 4
+        && (f->pc - start) % 4u == 0)
+        f->opcode = (int16_t)(bk_u32(&vm->dw->file, f->pc) >> 24);
 }
 
 const char *vm_string(const Vm *vm, VmVal v) {
@@ -203,16 +280,16 @@ static int vm_intern_var(Vm *vm, const char *name, int is_local,
             && strcmp(vm->vars[i].name, name) == 0)
             return i;
     if (vm->nvars == VM_VARS_MAX)
-        return vm_fail(vm, "variable table limit reached", 0);
+        return vm_fail(vm, VM_ERR_VAR_LIMIT, 0);
     if (vm->nvars == vm->var_cap) {
         VmVar *grown = vm_grow_table(vm->vars, &vm->var_cap, VM_VARS_MAX,
                                     sizeof *vm->vars);
-        if (!grown) return vm_fail(vm, "variable table allocation failed", 0);
+        if (!grown) return vm_fail(vm, VM_ERR_VAR_ALLOC, 0);
         vm->vars = grown;
     }
     VmVar *v = &vm->vars[vm->nvars];
     v->name = strdup(name);
-    if (!v->name) return vm_fail(vm, "variable name allocation failed", 0);
+    if (!v->name) return vm_fail(vm, VM_ERR_VAR_NAME_ALLOC, 0);
     v->is_local = is_local;
     v->inst_type = inst_type;
     v->value = vm_undef();
@@ -237,16 +314,16 @@ static int vm_add_func(Vm *vm, const char *name, int min_args, VmBuiltinFn fn,
             return i;
         }
     if (vm->nfuncs == VM_FUNCS_MAX)
-        return vm_fail(vm, "function table limit reached", 0);
+        return vm_fail(vm, VM_ERR_FUNC_LIMIT, 0);
     if (vm->nfuncs == vm->func_cap) {
         VmFunc *grown = vm_grow_table(vm->funcs, &vm->func_cap, VM_FUNCS_MAX,
                                      sizeof *vm->funcs);
-        if (!grown) return vm_fail(vm, "function table allocation failed", 0);
+        if (!grown) return vm_fail(vm, VM_ERR_FUNC_ALLOC, 0);
         vm->funcs = grown;
     }
     VmFunc *f = &vm->funcs[vm->nfuncs];
     f->name = strdup(name);
-    if (!f->name) return vm_fail(vm, "function name allocation failed", 0);
+    if (!f->name) return vm_fail(vm, VM_ERR_FUNC_NAME_ALLOC, 0);
     f->min_args = min_args;
     f->fn = fn;
     f->ctx = ctx;
@@ -261,11 +338,11 @@ int vm_register_builtin(Vm *vm, const char *name, int min_args,
 
 static int vm_add_site(Vm *vm, uint32_t addr, int kind, int id, int aux) {
     if (vm->nsites == VM_SITES_MAX)
-        return vm_fail(vm, "reference site limit reached", addr);
+        return vm_fail(vm, VM_ERR_SITE_LIMIT, addr);
     if (vm->nsites == vm->site_cap) {
         VmSite *grown = vm_grow_table(vm->sites, &vm->site_cap, VM_SITES_MAX,
                                      sizeof *vm->sites);
-        if (!grown) return vm_fail(vm, "reference site allocation failed", addr);
+        if (!grown) return vm_fail(vm, VM_ERR_SITE_ALLOC, addr);
         vm->sites = grown;
     }
     VmSite *s = &vm->sites[vm->nsites++];
@@ -287,7 +364,7 @@ static int vm_finish_link(Vm *vm) {
         qsort(vm->sites, (size_t)vm->nsites, sizeof *vm->sites, vm_compare_sites);
         for (int i = 1; i < vm->nsites; i++) {
             if (!vm_compare_sites(&vm->sites[i - 1], &vm->sites[i]))
-                return vm_fail(vm, "duplicate reference site", vm->sites[i].addr);
+                return vm_fail(vm, VM_ERR_SITE_DUPLICATE, vm->sites[i].addr);
         }
     }
     vm->linked_done = 1;
@@ -310,7 +387,7 @@ static int vm_walk_chain(Vm *vm, uint32_t first, uint32_t occurrences,
     uint32_t left = occurrences ? occurrences : 0x1000000u;
     while (a && left--) {
         if (!bk_in(&vm->dw->file, a, 4))
-            return vm_fail(vm, "reference chain out of bounds", a);
+            return vm_fail(vm, VM_ERR_CHAIN_RANGE, a);
         if (vm_add_site(vm, a, kind, id, 0))
             return -1;
         int32_t next = bk_i24(&vm->dw->file, a + 1);
@@ -323,11 +400,11 @@ static int vm_walk_chain(Vm *vm, uint32_t first, uint32_t occurrences,
 
 static int vm_check_code_version(Vm *vm) {
     if (!vm->dw->code_count)
-        return vm_fail(vm, "no supported CODE entries available", 0);
+        return vm_fail(vm, VM_ERR_CODE_MISSING, 0);
     if (vm->dw->code_version == 16)
         return 0; /* tables linked by vm_link; per-entry subset enforced */
     if (vm->dw->code_version != 15)
-        return vm_fail(vm, "VM accepts v15 or v16 only", 0);
+        return vm_fail(vm, VM_ERR_VERSION, 0);
     return 0;
 }
 
@@ -343,13 +420,13 @@ static int vm_walk_chain16(Vm *vm, uint32_t first, uint32_t occurrences,
     uint32_t a = first;
     for (uint32_t step = 0; step < occurrences; step++) {
         if (!bk_in(b, a, 8) || a % 4u)
-            return vm_fail(vm, "v16 reference chain out of bounds", a);
+            return vm_fail(vm, VM_ERR_CHAIN16_RANGE, a);
         uint32_t op = bk_u32(b, a) >> 24;
         int op_ok = (kind == SITE_FUNC)
             ? op == 0xD9
             : (op == 0x45 || (op >= 0xC0 && op <= 0xC3));
         if (!op_ok)
-            return vm_fail(vm, "v16 reference site opcode mismatch", a);
+            return vm_fail(vm, VM_ERR_CHAIN16_OPCODE, a);
         uint32_t block2 = bk_u32(b, a + 4);
         uint32_t rtype = block2 >> 24;
         int aux = (kind == SITE_FUNC) ? (rtype != 0) : (rtype != 0xA0);
@@ -360,10 +437,10 @@ static int vm_walk_chain16(Vm *vm, uint32_t first, uint32_t occurrences,
         int32_t next = (int32_t)(block2 & 0xFFFFFFu);
         if (next & 0x800000) next -= 0x1000000;
         if (!next)
-            return vm_fail(vm, "v16 reference chain ended early", a);
+            return vm_fail(vm, VM_ERR_CHAIN16_SHORT, a);
         int64_t na = (int64_t)a + next; /* signed: may link backwards */
         if (na < 0 || na >= (int64_t)b->size)
-            return vm_fail(vm, "v16 reference chain out of bounds", a);
+            return vm_fail(vm, VM_ERR_CHAIN16_RANGE, a);
         a = (uint32_t)na;
     }
     return 0;
@@ -384,7 +461,7 @@ int vm_link(Vm *vm) {
                 break;
             const char *fname = dw_str(dw, rd.name);
             if (!fname)
-                return vm_fail(vm, "bad v16 FUNC name", i);
+                return vm_fail(vm, VM_ERR_FUNC_NAME, i);
             int32_t code_index = -1;
             for (uint32_t c = 0; c < dw->code_count; c++) {
                 DwCodeEntry ce;
@@ -407,10 +484,10 @@ int vm_link(Vm *vm) {
         for (uint32_t i = 0; i < dw->vari_count; i++) {
             DwRefDef rd;
             if (dw_vari_def(dw, i, &rd))
-                return vm_fail(vm, "bad VARI entry", i);
+                return vm_fail(vm, VM_ERR_VAR_ENTRY, i);
             const char *vname = dw_str(dw, rd.name);
             if (!vname)
-                return vm_fail(vm, "bad VARI name", i);
+                return vm_fail(vm, VM_ERR_VAR_NAME, i);
             /* Locals (InstanceType -7) chain like other variables and use
                frame-local storage; CodeLocals is debugger metadata. */
             int id = vm_intern_var(vm, vname, rd.instance_type == -7,
@@ -454,10 +531,10 @@ int vm_link(Vm *vm) {
     for (uint32_t i = 0; i < dw->vari_count; i++) {
         DwRefDef rd;
         if (dw_vari_def(dw, i, &rd))
-            return vm_fail(vm, "bad VARI entry", i);
+            return vm_fail(vm, VM_ERR_VAR_ENTRY, i);
         const char *vname = dw_str(dw, rd.name);
         if (!vname)
-            return vm_fail(vm, "bad VARI name", i);
+            return vm_fail(vm, VM_ERR_VAR_NAME, i);
         /* local if any use site has InstanceType -7; the chain block carries
            the variable type only, so we check the instruction block (block 1
            sits 4 bytes before the reference block). */
@@ -480,16 +557,16 @@ int vm_link(Vm *vm) {
 /* ---------------------------------------------------------------- stack */
 
 static int vm_push(Vm *vm, VmVal v) {
-    if (vm->sp >= VM_STACK_MAX) return vm_fail(vm, "stack overflow", 0);
+    if (vm->sp >= VM_STACK_MAX) return vm_fail(vm, VM_ERR_STACK_OVERFLOW, 0);
     vm->stack[vm->sp++] = v;
     return 0;
 }
-static VmVal vm_pop(Vm *vm) {
-    if (vm->sp <= vm->stack_base) { snprintf(vm->error, sizeof vm->error, "stack underflow"); return vm_undef(); }
+static VmVal vm_pop(Vm *vm, uint32_t pc) {
+    if (vm->sp <= vm->stack_base) { vm_fail(vm, VM_ERR_STACK_UNDERFLOW, pc); return vm_undef(); }
     return vm->stack[--vm->sp];
 }
-static VmVal vm_peek(Vm *vm) {
-    if (vm->sp <= vm->stack_base) { snprintf(vm->error, sizeof vm->error, "stack underflow"); return vm_undef(); }
+static VmVal vm_peek(Vm *vm, uint32_t pc) {
+    if (vm->sp <= vm->stack_base) { vm_fail(vm, VM_ERR_STACK_UNDERFLOW, pc); return vm_undef(); }
     return vm->stack[vm->sp - 1];
 }
 
@@ -532,7 +609,7 @@ static void vm_var_set(Vm *vm, VmFrame *fr, int var_id, VmVal val) {
         if (var_id >= in->ivars_cap) {
             int nc = var_id + 16;
             VmVal *nl = realloc(in->ivars, sizeof(VmVal) * (size_t)nc);
-            if (!nl) { vm_fail(vm, "instance state allocation failed", 0); return; }
+            if (!nl) { vm_fail(vm, VM_ERR_INSTANCE_ALLOC, 0); return; }
             for (int i = in->ivars_cap; i < nc; i++) nl[i] = vm_undef();
             in->ivars = nl;
             in->ivars_cap = nc;
@@ -569,8 +646,13 @@ static int vm_invoke_func(Vm *vm, int func_id, int self_inst,
     VmFunc *f = &vm->funcs[func_id];
     if (f->code_index >= 0)
         return vm_exec(vm, f->code_index, self_inst, args, argc, ret);
-    if (f->fn)
-        return f->fn(vm, args, argc, ret, f->ctx);
+    if (f->fn) {
+        int rc = f->fn(vm, args, argc, ret, f->ctx);
+        if (rc && vm->failure.code == VM_ERR_NONE)
+            return vm_fail(vm, VM_ERR_BUILTIN_FAILED, pc);
+        return rc;
+    }
+    vm_fail(vm, VM_ERR_UNRESOLVED_FUNCTION, pc);
     snprintf(vm->error, sizeof vm->error,
              "unresolved function '%s' (pc=0x%06x)", f->name, pc);
     return -1;
@@ -579,7 +661,7 @@ static int vm_invoke_func(Vm *vm, int func_id, int self_inst,
 /* numeric/string binary op */
 static int vm_binop(Vm *vm, uint32_t op, uint32_t types, uint32_t pc) {
     (void)types;
-    VmVal b = vm_pop(vm), a = vm_pop(vm);
+    VmVal b = vm_pop(vm, pc), a = vm_pop(vm, pc);
     if (vm->error[0]) return -1;
 
     if (op == 0x0C && (a.tag == VT_STR_PTR || a.tag == VT_STR_ID ||
@@ -627,13 +709,13 @@ static int vm_binop(Vm *vm, uint32_t op, uint32_t types, uint32_t pc) {
         return vm_push(vm, vm_int(r));
     }
     default:
-        return vm_fail(vm, "bad binop", pc);
+        return vm_fail(vm, VM_ERR_BINOP, pc);
     }
 }
 
 static int vm_cmp(Vm *vm, uint32_t block, uint32_t pc) {
     int cmp_type = (int)((block >> 8) & 0xFF);
-    VmVal b = vm_pop(vm), a = vm_pop(vm);
+    VmVal b = vm_pop(vm, pc), a = vm_pop(vm, pc);
     if (vm->error[0]) return -1;
     int r = 0;
     const char *as = vm_string(vm, a);
@@ -719,10 +801,10 @@ static int vm_validate_code(Vm *vm, const DwCodeEntry *ce) {
     const Buf *b = &vm->dw->file;
     const uint32_t start = ce->code_offset;
     const uint32_t end = start + ce->length;
-    if (ce->length % 4u) return vm_fail(vm, "truncated instruction", end);
-    if (ce->length > 1024u * 1024u) return vm_fail(vm, "script too large", start);
+    if (ce->length % 4u) return vm_fail(vm, VM_ERR_TRUNCATED_INSN, end);
+    if (ce->length > 1024u * 1024u) return vm_fail(vm, VM_ERR_SCRIPT_LIMIT, start);
     uint8_t *boundary = calloc(ce->length / 4u + 1u, 1);
-    if (!boundary) return vm_fail(vm, "could not allocate instruction map", start);
+    if (!boundary) return vm_fail(vm, VM_ERR_BOUNDARY_ALLOC, start);
     int rc = 0;
     for (uint32_t pc = start; pc < end;) {
         const uint32_t word = bk_u32(b, pc);
@@ -731,14 +813,13 @@ static int vm_validate_code(Vm *vm, const DwCodeEntry *ce) {
                 ? vm_v16_linked_subset(word) : vm_v16_subset(word);
             if (!ok) {
                 rc = vm_fail(vm, vm->v16_linked
-                    ? "instruction outside the linked v16 subset"
-                    : "instruction outside the reference-free v16 subset", pc);
+                    ? VM_ERR_LINKED_INSN : VM_ERR_UNLINKED_INSN, pc);
                 goto done;
             }
         }
         const uint32_t width = vm_insn_size(word);
         if (!width || width > end - pc) {
-            rc = vm_fail(vm, width ? "truncated instruction operand" : "unsupported instruction", pc);
+            rc = vm_fail(vm, width ? VM_ERR_TRUNCATED_OPERAND : VM_ERR_UNSUPPORTED_INSN, pc);
             goto done;
         }
         boundary[(pc - start) / 4u] = 1;
@@ -751,7 +832,7 @@ static int vm_validate_code(Vm *vm, const DwCodeEntry *ce) {
         if (op == 0xB6 || op == 0xB7 || op == 0xB8) {
             const int64_t target = vm_branch_target(word, pc);
             if (target < start || target > end || !boundary[(target - start) / 4u]) {
-                rc = vm_fail(vm, "branch target is not an instruction boundary", pc);
+                rc = vm_fail(vm, VM_ERR_BRANCH_BOUNDARY, pc);
                 goto done;
             }
         }
@@ -766,10 +847,13 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
                    const VmVal *args, int nargs, VmVal *ret) {
     DwCodeEntry ce;
     if (dw_code_entry(vm->dw, (uint32_t)code_index, &ce))
-        return vm_fail(vm, "bad code entry", 0);
+        return vm_fail(vm, VM_ERR_CODE_ENTRY, 0);
     if (vm->depth_guard >= VM_DEPTH_MAX)
-        return vm_fail(vm, "call depth exceeded", 0);
-    if (vm_validate_code(vm, &ce)) return -1;
+        return vm_fail(vm, VM_ERR_CALL_DEPTH, 0);
+    if (vm_validate_code(vm, &ce)) {
+        vm_annotate_entry(vm, code_index, ce.code_offset, ce.code_offset + ce.length);
+        return -1;
+    }
 
     VmFrame fr;
     memset(&fr, 0, sizeof fr);
@@ -792,7 +876,7 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
 
     while (pc < end) {
         if (!vm->budget--) {
-            vm_fail(vm, "instruction budget exhausted", pc);
+            vm_fail(vm, VM_ERR_BUDGET, pc);
             goto out;
         }
         uint32_t block = bk_u32(b, pc);
@@ -802,7 +886,7 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
 
         switch (op) {
         case 0x07: { /* conv */
-            VmVal v = vm_pop(vm);
+            VmVal v = vm_pop(vm, pc);
             int to = (int)(types >> 4);
             VmVal r = v;
             if (to == 0) { r = vm_real(vm_to_real(vm, v)); }
@@ -824,12 +908,12 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
             if (vm_binop(vm, op, types, pc)) goto out;
             break;
         case 0x11: { /* neg */
-            VmVal v = vm_pop(vm);
+            VmVal v = vm_pop(vm, pc);
             if (vm_push(vm, vm_int(-vm_to_int(vm, v)))) goto out;
             break;
         }
         case 0x12: { /* not */
-            VmVal v = vm_pop(vm);
+            VmVal v = vm_pop(vm, pc);
             if (vm_push(vm, vm_int(~vm_to_int(vm, v)))) goto out;
             break;
         }
@@ -840,10 +924,10 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
             uint32_t ref = pc + 4;
             int16_t inst = (int16_t)((block >> 8) & 0xFFFF);
             const VmSite *s = vm_find_site(vm, ref, SITE_VAR);
-            VmVal v = vm_pop(vm);
+            VmVal v = vm_pop(vm, pc);
             if (vm->error[0]) goto out;
-            if (!s) { vm_fail(vm, "unlinked variable store", pc); goto out; }
-            if (s->aux) { vm_fail(vm, "unsupported variable reference type", pc); goto out; }
+            if (!s) { vm_fail(vm, VM_ERR_UNLINKED_STORE, pc); goto out; }
+            if (s->aux) { vm_fail(vm, VM_ERR_VAR_REFERENCE, pc); goto out; }
             if (inst == -3 || inst == -2) {
                 /* other/all assignment: outside the core model */
             }
@@ -851,13 +935,13 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
             break;
         }
         case 0x86: { /* dup */
-            VmVal v = vm_peek(vm);
+            VmVal v = vm_peek(vm, pc);
             if (vm->error[0]) goto out;
             if (vm_push(vm, v)) goto out;
             break;
         }
         case 0x9C: { /* ret */
-            *ret = vm_pop(vm);
+            *ret = vm_pop(vm, pc);
             if (vm->error[0]) goto out;
             rc = 0;
             goto out;
@@ -867,25 +951,25 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
             rc = 0;
             goto out;
         case 0x9E: /* popz */
-            vm_pop(vm);
+            vm_pop(vm, pc);
             if (vm->error[0]) goto out;
             break;
         case 0xB6: { /* b */
             pc = (uint32_t)vm_branch_target(block, pc);
             if (pc < ce.code_offset || pc > end) {
-                vm_fail(vm, "branch out of range", pc);
+                vm_fail(vm, VM_ERR_BRANCH_RANGE, pc);
                 goto out;
             }
             continue;
         }
         case 0xB7: case 0xB8: { /* bt / bf */
-            VmVal v = vm_pop(vm);
+            VmVal v = vm_pop(vm, pc);
             if (vm->error[0]) goto out;
             int t = vm_truth(vm, v);
             if ((op == 0xB7 && t) || (op == 0xB8 && !t)) {
                 pc = (uint32_t)vm_branch_target(block, pc);
                 if (pc < ce.code_offset || pc > end) {
-                    vm_fail(vm, "branch out of range", pc);
+                    vm_fail(vm, VM_ERR_BRANCH_RANGE, pc);
                     goto out;
                 }
                 continue;
@@ -893,7 +977,7 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
             break;
         }
         case 0xBA: { /* pushenv: pop instance id onto env stack */
-            VmVal v = vm_pop(vm);
+            VmVal v = vm_pop(vm, pc);
             if (vm->env_sp < 64)
                 vm->env[vm->env_sp++] = (int32_t)vm_to_int(vm, v);
             break;
@@ -915,8 +999,8 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
                 /* variable reference: inst i16 in block1, ref in block2 */
                 uint32_t ref = pc + 4;
                 const VmSite *s = vm_find_site(vm, ref, SITE_VAR);
-                if (!s) { vm_fail(vm, "unlinked variable load", pc); goto out; }
-                if (s->aux) { vm_fail(vm, "unsupported variable reference type", pc); goto out; }
+                if (!s) { vm_fail(vm, VM_ERR_UNLINKED_LOAD, pc); goto out; }
+                if (s->aux) { vm_fail(vm, VM_ERR_VAR_REFERENCE, pc); goto out; }
                 const char *vname = vm->vars[s->id].name;
                 int argi = vm_argument_index(vname);
                 VmVal v;
@@ -944,7 +1028,7 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
                 v.tag = VT_STR_PTR;
                 v.s = end - pc >= 8u ? dw_str_index(vm->dw, bk_u32(b, pc + 4)) : 0;
                 if (!v.s) {
-                    vm_fail(vm, "bad string literal index", pc);
+                    vm_fail(vm, VM_ERR_STRING_INDEX, pc);
                     goto out;
                 }
                 if (vm_push(vm, v)) goto out;
@@ -952,7 +1036,7 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
                 VmVal v = vm_int((int16_t)(block & 0xFFFF));
                 if (vm_push(vm, v)) goto out;
             } else {
-                vm_fail(vm, "unsupported push type", pc);
+                vm_fail(vm, VM_ERR_PUSH_TYPE, pc);
                 goto out;
             }
             break;
@@ -961,12 +1045,12 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
             int argc = (int)(block & 0xFFFF);
             uint32_t ref = pc + 4;
             const VmSite *s = vm_find_site(vm, ref, SITE_FUNC);
-            if (!s) { vm_fail(vm, "unlinked call site", pc); goto out; }
-            if (s->aux) { vm_fail(vm, "unsupported function reference type", pc); goto out; }
+            if (!s) { vm_fail(vm, VM_ERR_UNLINKED_CALL, pc); goto out; }
+            if (s->aux) { vm_fail(vm, VM_ERR_FUNC_REFERENCE, pc); goto out; }
             VmVal fargs[16];
             int n = argc > 16 ? 16 : argc;
             for (int i = n - 1; i >= 0; i--)
-                fargs[i] = vm_pop(vm);
+                fargs[i] = vm_pop(vm, pc);
             if (vm->error[0]) goto out;
             /* script call: args and the caller's instance context */
             VmVal rv = vm_undef();
@@ -976,11 +1060,11 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
             break;
         }
         case 0xFF: { /* break / guard */
-            vm_fail(vm, "break opcode hit", pc);
+            vm_fail(vm, VM_ERR_BREAK, pc);
             goto out;
         }
         default:
-            vm_fail(vm, "unknown opcode", pc);
+            vm_fail(vm, VM_ERR_OPCODE, pc);
             goto out;
         }
         if (vm->error[0]) goto out;
@@ -990,6 +1074,7 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
     *ret = vm_undef();
     rc = 0;
 out:
+    if (rc) vm_annotate_entry(vm, code_index, ce.code_offset, end);
     vm->sp = frame_base;
     vm->stack_base = caller_base;
     free(fr.locals);
@@ -999,13 +1084,13 @@ out:
 
 int vm_call_code_self(Vm *vm, int32_t code_index, int self_inst,
                       const VmVal *args, int argc, VmVal *ret) {
+    vm_clear_error(vm);
     if (vm_check_code_version(vm)) return -1;
     if (!vm->linked_done && vm_link(vm)) return -1;
-    vm->error[0] = 0;
     if (code_index < 0 || code_index >= (int32_t)vm->dw->code_count)
-        return vm_fail(vm, "bad code entry index", 0);
+        return vm_fail(vm, VM_ERR_CODE_INDEX, 0);
     if (self_inst < -1 || self_inst >= vm->ninsts)
-        return vm_fail(vm, "bad instance slot", 0);
+        return vm_fail(vm, VM_ERR_INSTANCE_SLOT, 0);
     vm->budget = VM_BUDGET;
     return vm_exec(vm, code_index, self_inst, args, argc, ret);
 }
@@ -1017,9 +1102,9 @@ int vm_call_code(Vm *vm, int32_t code_index, const VmVal *args, int argc,
 
 int vm_call_script(Vm *vm, const char *name, const VmVal *args, int argc,
                    VmVal *ret) {
+    vm_clear_error(vm);
     if (vm_check_code_version(vm)) return -1;
     if (!vm->linked_done && vm_link(vm)) return -1;
-    vm->error[0] = 0; /* errors are per call; never carry them across calls */
     int fid = -1;
     for (int i = 0; i < vm->nfuncs; i++)
         if (strcmp(vm->funcs[i].name, name) == 0) { fid = i; break; }
@@ -1036,6 +1121,8 @@ int vm_call_script(Vm *vm, const char *name, const VmVal *args, int argc,
         }
     }
     if (fid < 0) {
+        if (vm->failure.code != VM_ERR_NONE) return -1;
+        vm_fail(vm, VM_ERR_SCRIPT_NOT_FOUND, 0);
         snprintf(vm->error, sizeof vm->error, "no such script '%s'", name);
         return -1;
     }
