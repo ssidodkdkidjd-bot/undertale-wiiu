@@ -44,6 +44,12 @@ int vm_call_script(Vm *vm, const char *name, const VmVal *args, int argc,
 int vm_call_code(Vm *vm, int32_t code_index, const VmVal *args, int argc,
                  VmVal *ret);
 
+/* Register a placed instance (isolated self-variable storage) and bind
+   calls to it. self_inst -1 runs without an instance context. */
+int vm_instance_add(Vm *vm, int32_t id);
+int vm_call_code_self(Vm *vm, int32_t code_index, int self_inst,
+                      const VmVal *args, int argc, VmVal *ret);
+
 /* Introspection for tests/tools. */
 const char *vm_string(const Vm *vm, VmVal v); /* borrows; NULL if not string */
 double vm_to_real(const Vm *vm, VmVal v);
