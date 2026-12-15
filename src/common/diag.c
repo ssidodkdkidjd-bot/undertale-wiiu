@@ -84,7 +84,7 @@ int diag_run(const void *data, size_t size, DiagReport *out) {
        throwaway sink: a Draw event calling them is not unsupported. */
     SceneDrawCmd cmds[8];
     uint32_t cmd_count = 0, cmd_dropped = 0;
-    SceneDrawSink sink = { cmds, 8, &cmd_count, &cmd_dropped, 0 };
+    SceneDrawSink sink = { cmds, 8, &cmd_count, &cmd_dropped, 0, {0} };
     if (scene_register_draw_builtins(vm, &sink)) {
         diag_stop(out, 1, "link: could not register draw builtins");
         goto done;
