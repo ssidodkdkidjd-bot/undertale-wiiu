@@ -36,8 +36,16 @@ static void diag_vm_stop(DiagReport *r, Vm *vm, int stage, const char *what,
                   what, a, (int)b);
         return;
     }
+    const char *reason = vm_failure_reason(failure.code);
+    char named[160];
+    if (failure.code == VM_ERR_UNRESOLVED_FUNCTION
+        && vm_public_builtin(failure.builtin)) {
+        snprintf(named, sizeof named, "unresolved builtin: %s",
+                 vm_public_builtin(failure.builtin));
+        reason = named;
+    }
     diag_stop(r, stage, "%s %u (object %d) failed: %s", what, a, (int)b,
-              vm_failure_reason(failure.code));
+              reason);
     if (failure.opcode >= 0)
         diag_line(r, "VM-%02u: CODE %d, pc=0x%06x, opcode=0x%02x",
                   (unsigned)failure.code, (int)failure.entry, failure.pc,
