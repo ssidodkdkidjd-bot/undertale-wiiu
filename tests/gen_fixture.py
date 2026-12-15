@@ -618,7 +618,8 @@ def png_rgba(rows):
             + chunk_(b'IDAT', zlib.compress(raw)) + chunk_(b'IEND', b''))
 
 
-def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap_rooms=False):
+def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap_rooms=False,
+                bad_insn=False, quote_name=False, stack_fail=False):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -631,7 +632,12 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
     live in the ROOM chunk (verified pointer-table layout). One sprite
     on a synthetic PNG page is bound through SPRT/TPAG/TXTR. With
     unresolved=True, objA's Create also calls an unimplemented function,
-    for the startup diagnostic's first-unsupported-operation stop. """
+    for the startup diagnostic's first-unsupported-operation stop.
+    bad_insn puts an opcode outside the validated subset in objA's
+    Create; quote_name calls an unimplemented function whose synthetic
+    name carries a quote; stack_fail pops from an empty stack in
+    objA's Create. Each exercises one structured VM failure code
+    without any archive-supplied text in the report. """
     def chunk(tag, data):
         return struct.pack('<4sI', tag, len(data)) + data
 
@@ -689,6 +695,12 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
     ac.pushi32(1); ac.pop(-1, 'a_count')
     if unresolved:
         ac.pushi16(1); ac.call('audio_play_sound', 1); ac.popz()
+    if bad_insn:
+        ac.buf += bytes((0, 0, 0, 0x7F))  # outside every validated subset
+    if quote_name:
+        ac.pushi16(1); ac.call("fixture_unimplemented'quoted", 1); ac.popz()
+    if stack_fail:
+        ac.popz()  # nothing was pushed: underflow at this pc
     ac.pushi16(0); ac.ret()
     ast.pushref(0xC3, -1, 'a_count'); ast.pushi32(1); ast.add()
     ast.pop(-1, 'a_count'); ast.pushi16(0); ast.ret()
@@ -855,6 +867,9 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         func_specs.append(('audio_play_sound', sites['audio_play_sound']))
     if unresolved_start:
         func_specs.append(('fixture_missing_start', sites['fixture_missing_start']))
+    if quote_name:
+        func_specs.append(("fixture_unimplemented'quoted",
+                           sites["fixture_unimplemented'quoted"]))
     if link_scale:
         func_specs = [(f'fixture_func_{i}', []) for i in range(512)] + func_specs
     func_len = 4 + 12 * len(func_specs) + 4
@@ -1106,6 +1121,9 @@ if __name__ == '__main__':
             else build_scene(link_scale=True) if sys.argv[2:] == ["--scene-link-scale"]
             else build_scene(unresolved_start=True) if sys.argv[2:] == ["--scene-unresolved-start"]
             else build_scene(swap_rooms=True) if sys.argv[2:] == ["--scene-nonfirst"]
+            else build_scene(bad_insn=True) if sys.argv[2:] == ["--scene-bad-insn"]
+            else build_scene(quote_name=True) if sys.argv[2:] == ["--scene-quote-name"]
+            else build_scene(stack_fail=True) if sys.argv[2:] == ["--scene-stack-fail"]
             else build())
     path = sys.argv[1] if len(sys.argv) > 1 else 'tests/fixture.win'
     with open(path, 'wb') as f:

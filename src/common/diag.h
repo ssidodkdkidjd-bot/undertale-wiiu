@@ -2,7 +2,7 @@
    stage at a time and report the first unsupported operation clearly,
    instead of stalling. Stages: open, link, room, placements, create,
    frames. Lines are aggregates and mechanics only: no strings, names or
-   content from the archive (error text is sanitized). Local diagnostic
+   content strings from the archive (failure codes carry fixed labels). Local diagnostic
    output is never uploaded anywhere by this code. */
 #ifndef GML_DIAG_H
 #define GML_DIAG_H
@@ -11,7 +11,7 @@
 #include <stdint.h>
 
 #define DIAG_MAX_LINES 14
-#define DIAG_LINE_MAX 120
+#define DIAG_LINE_MAX 160
 #define DIAG_MAX_INSTANCES 64
 #define DIAG_FRAMES 60
 #define DIAG_ARCHIVE_MAX_BYTES (256u * 1024u * 1024u)
