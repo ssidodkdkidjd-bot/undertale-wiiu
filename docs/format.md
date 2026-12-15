@@ -230,6 +230,13 @@ counts only; no game content read or retained):
   runs without. Builtin variables use ID -6. A local reference without a
   chain fails explicitly as an unlinked variable.
 
+The VM grows the variable, function and linked reference tables as needed
+(up to 32,768 variables, 16,384 functions and 1,048,576 sites). It sorts
+sites once at link time and uses binary lookup during dispatch. A synthetic
+room fixture exercises startup with larger tables and verifies the same
+instance results as the small fixture. The ceilings bound storage, not
+available console memory or shipped-game compatibility.
+
 Structural consistency is not runtime proof: calling conventions and
 argument counts remain to be verified. Event dispatch order inside a
 frame is documented (see the scene runner section below) and is covered
