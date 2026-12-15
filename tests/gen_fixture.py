@@ -620,7 +620,7 @@ def png_rgba(rows):
 
 def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap_rooms=False,
                 bad_insn=False, quote_name=False, stack_fail=False,
-                branch_flag=False, branch_magic=False):
+                branch_flag=False, branch_magic=False, catalog_call=False):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -709,6 +709,10 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
     ccb, get_counter, game_start = builders[14:]
     ac.pushi32(1); ac.pop(-1, 'a_count')
     if unresolved:
+        # Synthetic non-catalog name: the report must withhold it.
+        ac.pushi16(1); ac.call('fixture_private_sound', 1); ac.popz()
+    if catalog_call:
+        # Public catalog builtin: the report may name it.
         ac.pushi16(1); ac.call('audio_play_sound', 1); ac.popz()
     if bad_insn:
         ac.buf += bytes((0, 0, 0, 0x7F))  # outside every validated subset
@@ -884,6 +888,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                   ('draw_sprite', sites['draw_sprite']),
                   ('fixture_read_counter', sites['fixture_read_counter'])]
     if unresolved:
+        func_specs.append(('fixture_private_sound', sites['fixture_private_sound']))
+    if catalog_call:
         func_specs.append(('audio_play_sound', sites['audio_play_sound']))
     if unresolved_start:
         func_specs.append(('fixture_missing_start', sites['fixture_missing_start']))
@@ -1146,6 +1152,7 @@ if __name__ == '__main__':
             else build_scene(stack_fail=True) if sys.argv[2:] == ["--scene-stack-fail"]
             else build_scene(branch_flag=True) if sys.argv[2:] == ["--scene-branch-flag"]
             else build_scene(branch_magic=True) if sys.argv[2:] == ["--scene-branch-magic"]
+            else build_scene(catalog_call=True) if sys.argv[2:] == ["--scene-catalog-call"]
             else build())
     path = sys.argv[1] if len(sys.argv) > 1 else 'tests/fixture.win'
     with open(path, 'wb') as f:
