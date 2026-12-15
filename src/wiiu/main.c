@@ -233,18 +233,26 @@ static void run_roomscene_selftest(StartupScene *scene) {
     int ok = scene_run(&dw, &plan, &sr) == 0;
     check("room scene runs", ok);
     check("startup room from GEN8 order",
-          ok && sr.room_index == 1 && sr.count == 2);
+          ok && sr.room_index == 1 && sr.count == 3);
     check("placements from the binary pointer table",
           ok && sr.objects[0].instance_id == 100001
-          && sr.objects[1].instance_id == 100002);
+          && sr.objects[1].instance_id == 100002
+          && sr.objects[2].instance_id == 100004);
     check("room create ran once per instance",
           ok && sr.objects[0].create_calls == 1
-          && sr.objects[1].create_calls == 1);
+          && sr.objects[1].create_calls == 1
+          && sr.objects[2].create_calls == 1);
     check("room step and draw ran per frame",
           ok && sr.objects[0].step_calls == 41
-          && sr.objects[1].draw_calls == 41);
+          && sr.objects[1].draw_calls == 41
+          && sr.objects[2].step_calls == 41);
     check("creation code ran after Create",
-          ok && sr.objects[0].cc_calls == 0 && sr.objects[1].cc_calls == 1);
+          ok && sr.objects[0].cc_calls == 0 && sr.objects[1].cc_calls == 1
+          && sr.objects[2].cc_calls == 1);
+    check("two placements of one object keep isolated state",
+          ok && sr.objects[0].draw_status == 42
+          && sr.objects[2].object_index == sr.objects[0].object_index
+          && sr.objects[2].draw_status == 142);
     check("room draw statuses are 42 and 206",
           ok && sr.objects[0].draw_status == 42
           && sr.objects[1].draw_status == 206);
@@ -260,13 +268,14 @@ static void run_roomscene_selftest(StartupScene *scene) {
         }
     }
     check("room view carries the placed instances",
-          ok && scene->vis_count == 2
+          ok && scene->vis_count == 3
           && scene->vis[0].x == 30 && scene->vis[0].y == 40
-          && scene->vis[1].x == 50 && scene->vis[1].y == 60);
+          && scene->vis[1].x == 50 && scene->vis[1].y == 60
+          && scene->vis[2].x == 90 && scene->vis[2].y == 100);
     /* Draw events emit real draw-API commands through the VM's builtin
        function path; capture the last frame's list for the display. */
     check("Draw events emitted real draw commands",
-          ok && sr.draw_cmd_count == 6
+          ok && sr.draw_cmd_count == 10
           && sr.draw_cmds[0].op == SCENE_DRAW_SET_COLOR
           && sr.draw_cmds[0].color == 0x32C864
           && sr.draw_cmds[1].op == SCENE_DRAW_RECT
@@ -275,7 +284,11 @@ static void run_roomscene_selftest(StartupScene *scene) {
           && sr.draw_cmds[3].op == SCENE_DRAW_SPRITE
           && sr.draw_cmds[4].op == SCENE_DRAW_SET_COLOR
           && sr.draw_cmds[4].color == 0xC86432
-          && sr.draw_cmds[5].op == SCENE_DRAW_RECT);
+          && sr.draw_cmds[5].op == SCENE_DRAW_RECT
+          && sr.draw_cmds[6].op == SCENE_DRAW_SET_COLOR
+          && sr.draw_cmds[7].op == SCENE_DRAW_RECT
+          && sr.draw_cmds[8].op == SCENE_DRAW_SET_COLOR
+          && sr.draw_cmds[9].op == SCENE_DRAW_SPRITE);
     check("draw rectangle args come from script arithmetic",
           ok && sr.draw_cmds[1].a[0] == 42 && sr.draw_cmds[1].a[1] == 10
           && sr.draw_cmds[1].a[2] == 72 && sr.draw_cmds[1].a[3] == 40
@@ -283,6 +296,10 @@ static void run_roomscene_selftest(StartupScene *scene) {
           && sr.draw_cmds[5].a[0] == 56 && sr.draw_cmds[5].a[1] == 80
           && sr.draw_cmds[5].a[2] == 86 && sr.draw_cmds[5].a[3] == 110
           && sr.draw_cmds[5].a[4] == 0);
+    check("second placement draws from its own counter",
+          ok && sr.draw_cmds[7].a[0] == 142 && sr.draw_cmds[7].a[1] == 10
+          && sr.draw_cmds[7].a[2] == 172 && sr.draw_cmds[7].a[3] == 40
+          && sr.draw_cmds[7].a[4] == 0);
     check("draw_sprite command carries its documented args",
           ok && sr.draw_cmds[3].a[0] == 0 && sr.draw_cmds[3].a[1] == 0
           && sr.draw_cmds[3].a[2] == 60 && sr.draw_cmds[3].a[3] == 120);
