@@ -136,6 +136,12 @@ check "diagnostic: prefixed-script fixture completes 60 frames" \
     "1" \
     "$(./gmlrun diagnose tests/fixture_prefixed_script.win | grep -c 'diagnostic completed')"
 
+python3 tests/gen_fixture.py tests/fixture_os_language.win --scene-os-language
+
+check "diagnostic: os_get_language call runs through startup" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_os_language.win | grep -c 'diagnostic completed')"
+
 check "diagnostic: archive without a startup room stops at room stage" \
     "1" \
     "$(./gmlrun diagnose tests/fixture_v16linked.win | grep -c 'STOPPED at stage 2')"
