@@ -196,6 +196,10 @@ const char *vm_failure_reason(VmErrorCode code) {
     case VM_ERR_INI_ALREADY_OPEN: return "an INI document is already open";
     case VM_ERR_INI_CLOSED: return "no INI document is open";
     case VM_ERR_INI_NAME: return "INI logical name rejected";
+    case VM_ERR_INI_READ_COUNT: return "INI read argument count rejected";
+    case VM_ERR_INI_SECTION_TYPE: return "INI section type rejected";
+    case VM_ERR_INI_KEY_TYPE: return "INI key type rejected";
+    case VM_ERR_INI_DEFAULT_TYPE: return "INI default type rejected";
     default: return "VM operation failed without a reason code";
     }
 }
@@ -790,6 +794,10 @@ static int vm_invoke_func(Vm *vm, int func_id, int self_inst,
             case VM_BUILTIN_INI_ALREADY_OPEN: code = VM_ERR_INI_ALREADY_OPEN; break;
             case VM_BUILTIN_INI_CLOSED: code = VM_ERR_INI_CLOSED; break;
             case VM_BUILTIN_INI_NAME: code = VM_ERR_INI_NAME; break;
+            case VM_BUILTIN_INI_READ_COUNT: code = VM_ERR_INI_READ_COUNT; break;
+            case VM_BUILTIN_INI_SECTION_TYPE: code = VM_ERR_INI_SECTION_TYPE; break;
+            case VM_BUILTIN_INI_KEY_TYPE: code = VM_ERR_INI_KEY_TYPE; break;
+            case VM_BUILTIN_INI_DEFAULT_TYPE: code = VM_ERR_INI_DEFAULT_TYPE; break;
             }
             vm_fail(vm, code, pc);
             vm->failure.builtin = (int16_t)vm_public_builtin_index(f->name);
@@ -1264,7 +1272,8 @@ static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
             if (s->aux) { vm_fail(vm, VM_ERR_FUNC_REFERENCE, pc); goto out; }
             VmVal fargs[16];
             int n = argc > 16 ? 16 : argc;
-            for (int i = n - 1; i >= 0; i--)
+            /* CALL pops argument 0 first: bytecode pushes the last first. */
+            for (int i = 0; i < n; i++)
                 fargs[i] = vm_pop(vm, pc);
             if (vm->error[0]) goto out;
             /* script call: args and the caller's instance context */
