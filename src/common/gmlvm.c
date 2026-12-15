@@ -98,47 +98,12 @@ VmVal vm_real(double d) { VmVal v; v.tag = VT_F64; v.f = d; v.i = 0; v.s = 0; re
 VmVal vm_int(int64_t i) { VmVal v; v.tag = VT_I32; v.f = 0; v.i = i; v.s = 0; return v; }
 static VmVal vm_undef(void) { VmVal v; v.tag = VT_UNDEF; v.f = 0; v.i = 0; v.s = 0; return v; }
 
-/* Standard GameMaker API names, from public Studio 1.4 documentation.
+/* Standard GameMaker API names, from public Studio 1.4 documentation
+   (the community built-in function list and the manual index).
    Only names in this catalog may appear in a diagnostic; the archive's
    own strings are compared against it and never copied out. */
 static const char *const vm_public_builtins[] = {
-    "abs", "arccos", "arcsin", "arctan2",
-    "audio_channel_num", "audio_is_playing", "audio_master_gain",
-    "audio_play_music", "audio_play_sound", "audio_sound_gain",
-    "audio_stop_all", "audio_stop_music", "audio_stop_sound",
-    "ceil", "chr", "clamp", "cos",
-    "date_current_datetime", "degtorad", "display_get_height",
-    "display_get_width", "display_set_gui_maximise", "display_set_gui_size",
-    "draw_background", "draw_circle", "draw_healthbar", "draw_rectangle",
-    "draw_self", "draw_set_alpha", "draw_set_blend_mode", "draw_set_color",
-    "draw_set_font", "draw_set_halign", "draw_set_valign", "draw_sprite",
-    "draw_sprite_ext", "draw_text", "ds_grid_create", "ds_list_add",
-    "ds_list_create", "ds_list_find_value", "ds_map_add", "ds_map_create",
-    "ds_map_find_value", "ds_priority_create", "ds_queue_create",
-    "ds_stack_create", "event_perform", "exp", "file_exists",
-    "file_text_open_read", "floor", "game_end", "game_restart",
-    "gamepad_button_check", "gamepad_is_connected", "get_timer",
-    "ini_close", "ini_open", "ini_read_real", "ini_read_string",
-    "instance_create", "instance_destroy", "instance_exists",
-    "instance_find", "instance_number", "irandom", "is_real", "is_string",
-    "is_undefined", "keyboard_check", "keyboard_check_direct",
-    "keyboard_check_pressed", "keyboard_check_released", "lengthdir_x",
-    "lengthdir_y", "lerp", "ln", "log10", "log2", "max", "mean", "median",
-    "min", "mouse_check_button", "move_towards_point", "object_get_name",
-    "object_is_ancestor", "ord", "place_meeting", "point_direction",
-    "point_distance", "position_meeting", "power", "radtodeg", "random",
-    "random_range", "real", "room_goto", "room_goto_next",
-    "room_goto_previous", "room_restart", "round", "script_execute",
-    "shader_reset", "shader_set", "show_debug_message", "show_error",
-    "show_message", "sign", "sin", "sprite_get_height", "sprite_get_width",
-    "sqrt", "sqr", "string", "string_copy", "string_delete",
-    "string_format", "string_insert", "string_length", "string_pos",
-    "string_replace", "surface_create", "surface_set_target", "tan",
-    "texture_set_interpolation", "variable_global_exists",
-    "variable_instance_exists", "variable_instance_get",
-    "variable_instance_set", "window_center", "window_get_height",
-    "window_get_width", "window_set_caption", "window_set_fullscreen",
-    "window_set_size"
+#include "builtin_names.inc"
 };
 
 const char *vm_public_builtin(int idx) {
