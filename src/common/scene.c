@@ -283,6 +283,22 @@ static int bn_ini_section_exists(Vm *vm, const VmVal *args, int argc,
     return argc == 1 ? ini_exists(vm, args, argc, ret, ctx) : VM_BUILTIN_BAD_ARGS;
 }
 
+static int bn_room_goto_next(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                             void *ctx) {
+    (void)vm; (void)args;
+    DrawSink *sink = ctx;
+    SceneRoomFlow *flow = sink->room;
+    if (argc != 0) return VM_BUILTIN_BAD_ARGS;
+    if (!flow || !flow->allow_request || flow->pending >= 0)
+        return VM_BUILTIN_ROOM_SCOPE;
+    int next = dw_next_room(flow->dw, flow->current);
+    if (next < 0) return VM_BUILTIN_ROOM_NEXT;
+    if (flow->completed) return VM_BUILTIN_ROOM_SCOPE;
+    flow->pending = next;
+    *ret = vm_int(0);
+    return 0;
+}
+
 int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink) {
     sink->audio = gml_audio_init();
     sink->ini_open = 0;
@@ -309,6 +325,7 @@ int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink) {
         || vm_register_builtin(vm, "string_upper", 1, bn_string_upper, 0)
         || vm_register_builtin(vm, "string_length", 1, bn_string_length, 0)
         || vm_register_builtin(vm, "os_get_region", 0, bn_os_get_region, 0)
+        || vm_register_builtin(vm, "room_goto_next", 0, bn_room_goto_next, sink)
         || vm_register_builtin(vm, "draw_set_color", 1, bn_set_color, sink)
         || vm_register_builtin(vm, "draw_rectangle", 5, bn_rectangle, sink)
         || vm_register_builtin(vm, "draw_sprite", 4, bn_sprite, sink)
@@ -347,6 +364,154 @@ static int place_from_room(DwFile *dw, int32_t room_index, SceneResult *out) {
     return n;
 }
 
+static int room_fail(SceneRoomFlow *flow, const char *reason, int vm_failed) {
+    flow->failure = reason;
+    flow->vm_failed = vm_failed;
+    return -1;
+}
+
+static int room_lifecycle_code(DwFile *dw, uint32_t object, uint32_t subtype,
+                               int *code) {
+    for (uint32_t depth = 0; depth < dw->objt_count; ++depth) {
+        DwObjDef obj;
+        if (dw_objt_def(dw, object, &obj) ||
+            dw_objt_event_single_action(dw, &obj, SCENE_EVENT_OTHER,
+                                        subtype, code)) return -1;
+        if (*code >= 0 || obj.parent_id < 0) return 0;
+        object = (uint32_t)obj.parent_id;
+    }
+    return -1; /* invalid parent chain */
+}
+
+static int room_other_events(SceneRoomFlow *flow, Vm *vm,
+                             const SceneObjectResult *objects, uint32_t count,
+                             uint32_t subtype, const char *phase) {
+    int codes[SCENE_ROOM_CAP];
+    if (count > SCENE_ROOM_CAP) return room_fail(flow, "room instance limit", 0);
+    for (uint32_t i = 0; i < count; ++i) {
+        if (room_lifecycle_code(flow->dw, objects[i].object_index, subtype,
+                                &codes[i]))
+            return room_fail(flow, "unsupported room lifecycle event layout", 0);
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        VmVal ret;
+        if (codes[i] >= 0 && vm_call_code_self(vm, codes[i], (int)i, NULL, 0, &ret))
+            return room_fail(flow, phase, 1);
+    }
+    return 0;
+}
+
+int scene_room_entry_hooks(SceneRoomFlow *flow, Vm *vm,
+                           const SceneObjectResult *objects, uint32_t count) {
+    DwRoomDef room;
+    if (dw_room_def(flow->dw, (uint32_t)flow->current, &room) ||
+        room.creation_code_id < -1 || room.creation_code_id >= (int32_t)flow->dw->code_count)
+        return room_fail(flow, "unsupported room creation code index", 0);
+    if (room.creation_code_id >= 0) {
+        VmVal ret;
+        if (vm_call_room_code(vm, room.creation_code_id, &ret))
+            return room_fail(flow, "room creation code", 1);
+    }
+    return room_other_events(flow, vm, objects, count, SCENE_OTHER_ROOM_START,
+                             "room start");
+}
+
+static int room_object_events(DwFile *dw, SceneObjectResult *res, int strict) {
+    DwObjDef obj;
+    if (dw_objt_def(dw, res->object_index, &obj)) return -1;
+    if (strict) {
+        if (dw_objt_event_single_action(dw, &obj, SCENE_EVENT_CREATE, 0,
+                                        &res->create_code)) return -1;
+    } else {
+        res->create_code = dw_objt_event_code(dw, &obj, SCENE_EVENT_CREATE);
+    }
+    res->step_code = dw_objt_event_code_subtype(dw, &obj, SCENE_EVENT_STEP, 0);
+    res->step_begin_code = dw_objt_event_code_subtype(dw, &obj, SCENE_EVENT_STEP, 1);
+    res->step_end_code = dw_objt_event_code_subtype(dw, &obj, SCENE_EVENT_STEP, 2);
+    res->draw_code = dw_objt_event_code_subtype(dw, &obj, SCENE_EVENT_DRAW, 0);
+    res->draw_begin_code = dw_objt_event_code_subtype(dw, &obj, SCENE_EVENT_DRAW, 72);
+    res->draw_end_code = dw_objt_event_code_subtype(dw, &obj, SCENE_EVENT_DRAW, 73);
+    return 0;
+}
+
+int scene_room_commit(SceneRoomFlow *flow, Vm *vm, SceneObjectResult *objects,
+                      uint32_t *count, uint32_t cap) {
+    if (flow->pending < 0) return 0;
+    flow->allow_request = 0;
+    DwFile *dw = flow->dw;
+    DwRoomDef now, next;
+    if (dw_room_def(dw, (uint32_t)flow->current, &now) ||
+        dw_room_def(dw, (uint32_t)flow->pending, &next))
+        return room_fail(flow, "room change could not read room metadata", 0);
+    if (now.persistent || next.persistent || vm_room_persistence_modified(vm))
+        return room_fail(flow, "room or runtime persistence is unsupported", 0);
+    if (dw_room_instance_count(dw, &now) != *count)
+        return room_fail(flow, "cannot change rooms from a capped placement list", 0);
+    uint32_t n = dw_room_instance_count(dw, &next);
+    if (!n || n > cap || n > SCENE_ROOM_CAP)
+        return room_fail(flow, "unsupported destination placement count", 0);
+    if (next.creation_code_id < -1 || next.creation_code_id >= (int32_t)dw->code_count)
+        return room_fail(flow, "unsupported room creation code index", 0);
+    SceneObjectResult upcoming[SCENE_ROOM_CAP] = {0};
+    for (uint32_t i = 0; i < *count; ++i) {
+        DwObjDef obj;
+        if (dw_objt_def(dw, objects[i].object_index, &obj) || obj.persistent)
+            return room_fail(flow, "outgoing persistent object is unsupported", 0);
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+        DwInstance in;
+        DwObjDef obj;
+        int ignored;
+        if (dw_room_instance(dw, &next, i, &in) || in.object_id < 0 ||
+            dw_objt_def(dw, (uint32_t)in.object_id, &obj) ||
+            in.creation_code_id < -1 || in.creation_code_id >= (int32_t)dw->code_count)
+            return room_fail(flow, "invalid destination placement", 0);
+        if (obj.persistent || obj.parent_id >= 0)
+            return room_fail(flow, "destination persistence or inheritance is unsupported", 0);
+        SceneObjectResult *res = &upcoming[i];
+        res->object_index = (uint32_t)in.object_id;
+        res->instance_id = in.instance_id;
+        res->x = in.x; res->y = in.y;
+        res->creation_code = in.creation_code_id;
+        if (room_object_events(dw, res, 1) ||
+            room_lifecycle_code(dw, res->object_index, SCENE_OTHER_ROOM_START,
+                                &ignored))
+            return room_fail(flow, "unsupported destination lifecycle event layout", 0);
+    }
+    if (room_other_events(flow, vm, objects, *count, SCENE_OTHER_ROOM_END,
+                          "room end")) return -1;
+    if (vm_room_persistence_modified(vm))
+        return room_fail(flow, "runtime persistence during room end is unsupported", 0);
+    if (vm_drop_room_instances(vm))
+        return room_fail(flow, "could not clear outgoing instance state", 0);
+    memcpy(objects, upcoming, n * sizeof *objects);
+    *count = n;
+    flow->current = flow->pending;
+    flow->pending = -1;
+    flow->completed = 1;
+    for (uint32_t i = 0; i < n; ++i) {
+        SceneObjectResult *res = &objects[i];
+        int slot = vm_instance_add(vm, (int32_t)(res->instance_id ? res->instance_id : i + 1));
+        VmVal ret;
+        if (slot != (int)i) return room_fail(flow, "destination instance limit", 0);
+        if (res->create_code >= 0) {
+            if (vm_call_code_self(vm, res->create_code, slot, NULL, 0, &ret))
+                return room_fail(flow, "destination create", 1);
+            res->create_calls++;
+        }
+        if (res->creation_code >= 0) {
+            if (vm_call_code_self(vm, res->creation_code, slot, NULL, 0, &ret))
+                return room_fail(flow, "destination placement code", 1);
+            res->cc_calls++;
+        }
+    }
+    if (scene_room_entry_hooks(flow, vm, objects, n)) return -1;
+    if (vm_room_persistence_modified(vm))
+        return room_fail(flow, "runtime persistence during room start is unsupported", 0);
+    flow->allow_request = 1;
+    return 1;
+}
+
 int scene_game_start(DwFile *dw, Vm *vm, uint32_t object_index, int slot) {
     DwObjDef obj;
     if (dw_objt_def(dw, object_index, &obj)) return -1;
@@ -368,9 +533,10 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
     Vm *vm = vm_create(dw);
     if (!vm) return -1;
     int rc = -1;
-    DrawSink sink = { out->draw_cmds, SCENE_DRAW_CMDS_MAX,
-                      &out->draw_cmd_count, &out->draw_cmds_dropped, 0,
-                      {0}, 0, {0} };
+    SceneRoomFlow room_flow = { .dw = dw, .current = -1, .pending = -1 };
+    DrawSink sink = { .cmds = out->draw_cmds, .cap = SCENE_DRAW_CMDS_MAX,
+                      .count = &out->draw_cmd_count, .dropped = &out->draw_cmds_dropped,
+                      .room = plan->placements ? NULL : &room_flow };
     if (scene_register_draw_builtins(vm, &sink))
         goto done;
     if (vm_link(vm)) goto done;
@@ -424,6 +590,11 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
             res->game_start_calls = (uint32_t)dispatched;
         }
     }
+    if (sink.room) {
+        room_flow.current = (int32_t)out->room_index;
+        if (scene_room_entry_hooks(&room_flow, vm, out->objects, out->count)) goto done;
+        room_flow.allow_request = 1;
+    }
     /* documented frame order: begin step, step, end step, then
        draw begin, draw, draw end (subtypes 1, 0, 2 and 72, 0, 73) */
     for (uint32_t f = 0; f < plan->frames; f++) {
@@ -436,6 +607,7 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
                     VmVal ret = vm_int(0);
                     if (vm_call_code_self(vm, steps[k], (int)i, NULL, 0, &ret)) goto done;
                     res->step_calls++;
+                    if (room_flow.pending >= 0) goto room_change;
                 }
             }
         }
@@ -451,9 +623,17 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
                     res->draw_calls++;
                     if (k == 1)
                         res->draw_status = vm_to_int(vm, ret);
+                    if (room_flow.pending >= 0) goto room_change;
                 }
             }
         }
+        continue;
+room_change:
+        if (scene_room_commit(&room_flow, vm, out->objects, &out->count,
+                              SCENE_MAX_OBJECTS) < 0) goto done;
+        out->room_index = (uint32_t)room_flow.current;
+        out->draw_cmd_count = 0; /* do not carry outgoing frame commands */
+        sink.color = 0;
     }
     rc = 0;
 done:
