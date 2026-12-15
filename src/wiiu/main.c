@@ -441,10 +441,16 @@ static void show_startup(const StartupScene *scene) {
                     while (*p && row < 29) {
                         char buf[77];
                         size_t take = strlen(p) <= 76 ? strlen(p) : 76;
+                        if (p[take] && p[take] != ' ') {
+                            size_t split = take;
+                            while (split && p[split] != ' ') split--;
+                            if (split) take = split;
+                        }
                         memcpy(buf, p, take);
                         buf[take] = 0;
                         OSScreenPutFontEx(screen, 2, row++, buf);
                         p += take;
+                        while (*p == ' ') p++;
                     }
                 }
                 /* text-only screen in diagnostic mode: the draw views
@@ -495,39 +501,33 @@ static void run_diagnostic(StartupScene *scene) {
     char path[256];
     snprintf(path, sizeof path, "%s/wiiu/apps/gmlrunner/diagnostic.win",
              WHBGetSdCardMountPath());
-    int32_t h = WHBOpenFile(path, "rb");
-    if (h >= 0)
-        WHBCloseFile(h);
+    int32_t h = WHBOpenFile(path, "r");
     if (h < 0) {
         WHBUnmountSdCard();
         return;
     }
+    /* Size and read the same open handle. Never ask WHB to allocate or
+       read the whole file on its own. */
+    uint32_t size = WHBGetFileSize(h);
+    void *data;
+    DiagInputStatus status = diag_read_input(h, size, &data, memalign,
+                                            free, WHBReadFile);
     WHBCloseFile(h);
-    uint32_t size = 0;
-    char *data = WHBReadWholeFile(path, &size);
     WHBUnmountSdCard();
-    if (!data || !size) {
-        if (data)
-            WHBFreeWholeFile(data);
-        return;
-    }
-    /* Practical cap for this build: the archive is read whole into
-       memory, so refuse to process files past 256 MB. Big enough for
-       the archives this targets. */
-    if (size > 256u * 1024u * 1024u) {
-        WHBFreeWholeFile(data);
-        scene->diag_present = 1;
+    scene->diag_present = 1;
+    if (status != DIAG_INPUT_OK) {
+        const char *msg = status == DIAG_INPUT_SIZE ? "archive empty or size unavailable"
+                        : status == DIAG_INPUT_LIMIT ? "archive exceeds 256 MiB limit"
+                        : status == DIAG_INPUT_ALLOC ? "not enough memory for archive"
+                        : "could not read the complete archive";
         scene->diag.stop_stage = 0;
         scene->diag.nlines = 1;
         snprintf(scene->diag.lines[0], DIAG_LINE_MAX,
-                 "diagnostic.win is over the 256 MB cap (%u bytes)", size);
-        WHBLogPrintf("diagnostic: %s", scene->diag.lines[0]);
-        return;
+                 "STOPPED at stage 0: %s", msg);
+    } else {
+        diag_run(data, size, &scene->diag);
+        free(data);
     }
-    scene->diag_present = 1;
-    WHBLogPrintf("Diagnostic: supplied archive of %u bytes", size);
-    diag_run(data, size, &scene->diag);
-    WHBFreeWholeFile(data);
     for (int i = 0; i < scene->diag.nlines; i++)
         WHBLogPrintf("diagnostic: %s", scene->diag.lines[i]);
 }

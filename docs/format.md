@@ -354,7 +354,9 @@ replaces quoted spans with [name withheld]; lines otherwise carry only
 stage names, counts and offsets. The host CLI exposes it as
 `gmlrun diagnose <file>`; the Aroma app runs it only when the user has
 placed an archive at SD:/wiiu/apps/gmlrunner/diagnostic.win (read whole
-into memory; files past 256 MB are refused with a message) and shows
+into memory; files over 256 MiB are refused before allocation; allocation
+and read errors are reported). The limit is not a guarantee of free memory
+on a console. The app shows
 the same lines, wrapped so the full reason is readable on screen; the
 log keeps them whole. The app reads only that file: it writes nothing
 to SD or NAND and touches no saves. Nothing is uploaded: the report

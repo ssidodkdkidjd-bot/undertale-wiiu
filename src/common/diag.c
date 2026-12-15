@@ -198,3 +198,20 @@ done:
     vm_destroy(vm);
     return 0;
 }
+
+DiagInputStatus diag_read_input(int32_t handle, uint32_t size, void **out,
+                               void *(*allocate)(size_t, size_t),
+                               void (*release)(void *),
+                               uint32_t (*read_data)(int32_t, void *, uint32_t, uint32_t)) {
+    *out = NULL;
+    if (!size) return DIAG_INPUT_SIZE;
+    if (size > DIAG_ARCHIVE_MAX_BYTES) return DIAG_INPUT_LIMIT;
+    void *data = allocate(64, (size + 63u) & ~63u);
+    if (!data) return DIAG_INPUT_ALLOC;
+    if (read_data(handle, data, 1, size) != size) {
+        release(data);
+        return DIAG_INPUT_READ;
+    }
+    *out = data;
+    return DIAG_INPUT_OK;
+}
