@@ -34,4 +34,4 @@ build-tests/gmlaudio: tests/test_gmlaudio.c src/common/gmlaudio.h
 	$(CC) $(CFLAGS) -o $@ tests/test_gmlaudio.c
 
 clean:
-	rm -f gmlrun tests/fixture.win build-tests/diag-input
+	rm -f gmlrun tests/fixture.win build-tests/diag-input build-tests/gmlaudio
