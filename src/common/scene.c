@@ -101,8 +101,21 @@ static int bn_string_upper(Vm *vm, const VmVal *args, int argc, VmVal *ret,
     return 0;
 }
 
+/* variable_global_exists(name): the manual documents a boolean for whether a
+   global variable of that name exists. A non-string argument is a failure. */
+static int bn_variable_global_exists(Vm *vm, const VmVal *args, int argc,
+                                     VmVal *ret, void *ctx) {
+    (void)ctx;
+    const char *name = argc > 0 ? vm_string(vm, args[0]) : NULL;
+    if (!name) return -1;
+    *ret = vm_int(vm_global_exists(vm, name));
+    return 0;
+}
+
 int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink) {
-    return vm_register_builtin(vm, "os_get_language", 0, bn_os_get_language, 0)
+    return vm_register_builtin(vm, "variable_global_exists", 1,
+                               bn_variable_global_exists, 0)
+        || vm_register_builtin(vm, "os_get_language", 0, bn_os_get_language, 0)
         || vm_register_builtin(vm, "string_upper", 1, bn_string_upper, 0)
         || vm_register_builtin(vm, "os_get_region", 0, bn_os_get_region, 0)
         || vm_register_builtin(vm, "draw_set_color", 1, bn_set_color, sink)
