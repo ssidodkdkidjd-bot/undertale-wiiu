@@ -147,6 +147,9 @@ typedef enum {
     VM_ERR_ROOM_SCOPE = 63,
     VM_ERR_ROOM_NEXT = 64,
     VM_ERR_ROOM_CREATION_SELF = 65,
+    VM_ERR_SCPT_MALFORMED = 66,
+    VM_ERR_SCPT_AMBIGUOUS = 67,
+    VM_ERR_SCPT_LIMIT = 68,
 } VmErrorCode;
 
 typedef struct {
@@ -160,6 +163,7 @@ typedef struct {
     uint8_t prefixed;  /* unresolved call: name has the script prefix */
     uint8_t reftype;   /* VM_ERR_VAR_REFERENCE: raw reference-type byte */
     int16_t inst;      /* VM_ERR_VAR_REFERENCE: instruction's instance field */
+    uint8_t scpt;      /* unresolved v16 CALL: 1 no match, 2 named but no code */
 } VmFailure;
 
 int vm_get_failure(const Vm *vm, VmFailure *out);
