@@ -50,6 +50,9 @@ static void diag_vm_stop(DiagReport *r, Vm *vm, int stage, const char *what,
         diag_line(r, "call: name_len=%u args=%d script_prefix=%u",
                   (unsigned)failure.name_len, (int)failure.argc,
                   (unsigned)failure.prefixed);
+    if (failure.code == VM_ERR_VAR_REFERENCE)
+        diag_line(r, "var: ref_type=0x%02x inst=%d",
+                  (unsigned)failure.reftype, (int)failure.inst);
     if (failure.opcode >= 0)
         diag_line(r, "VM-%02u: CODE %d, pc=0x%06x, opcode=0x%02x",
                   (unsigned)failure.code, (int)failure.entry, failure.pc,
