@@ -187,8 +187,94 @@ static int bn_irandom_range(Vm *vm, const VmVal *args, int argc, VmVal *ret,
     return 0;
 }
 
+/* Read-only INI namespace. There are no preloaded documents or writes, so
+   each accepted logical name denotes a missing file. No OS path is used. */
+static int ini_name_valid(const char *name) {
+    if (!name || !*name || !strcmp(name, ".") || !strcmp(name, ".."))
+        return 0;
+    for (size_t i = 0; name[i]; ++i) {
+        unsigned char c = (unsigned char)name[i];
+        if (i >= 128 || c < 32 || c == 127 || c == '/' || c == '\\' ||
+            c == ':') return 0;
+    }
+    return 1;
+}
+
+static int bn_ini_open(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                       void *ctx) {
+    DrawSink *s = ctx;
+    if (argc != 1) return VM_BUILTIN_BAD_ARGS;
+    const char *name = vm_string(vm, args[0]);
+    if (!name) return VM_BUILTIN_BAD_ARGS;
+    if (s->ini_open) return VM_BUILTIN_INI_ALREADY_OPEN;
+    if (!ini_name_valid(name)) return VM_BUILTIN_INI_NAME;
+    s->ini_open = 1;
+    *ret = vm_int(0);
+    return 0;
+}
+
+static int bn_ini_close(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                        void *ctx) {
+    DrawSink *s = ctx;
+    (void)args;
+    if (argc != 0) return VM_BUILTIN_BAD_ARGS;
+    if (!s->ini_open) return VM_BUILTIN_INI_CLOSED;
+    if (s->ini_empty.tag == VT_UNDEF) s->ini_empty = vm_cstr(vm, "");
+    if (s->ini_empty.tag == VT_UNDEF) return -1;
+    s->ini_open = 0;
+    *ret = s->ini_empty;
+    return 0;
+}
+
+static int ini_read_check(Vm *vm, const VmVal *args, int argc, DrawSink *s) {
+    if (argc != 3 || !vm_string(vm, args[0]) || !vm_string(vm, args[1]))
+        return VM_BUILTIN_BAD_ARGS;
+    return s->ini_open ? 0 : VM_BUILTIN_INI_CLOSED;
+}
+
+static int bn_ini_read_real(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                            void *ctx) {
+    int rc = ini_read_check(vm, args, argc, ctx);
+    if (rc) return rc;
+    if (args[2].tag != VT_I32 && args[2].tag != VT_I64 &&
+        args[2].tag != VT_F64) return VM_BUILTIN_BAD_ARGS;
+    *ret = args[2];
+    return 0;
+}
+
+static int bn_ini_read_string(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                              void *ctx) {
+    int rc = ini_read_check(vm, args, argc, ctx);
+    if (rc) return rc;
+    if (!vm_string(vm, args[2])) return VM_BUILTIN_BAD_ARGS;
+    *ret = args[2];
+    return 0;
+}
+
+static int ini_exists(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                      void *ctx) {
+    DrawSink *s = ctx;
+    if (!vm_string(vm, args[0]) || (argc == 2 && !vm_string(vm, args[1])))
+        return VM_BUILTIN_BAD_ARGS;
+    if (!s->ini_open) return VM_BUILTIN_INI_CLOSED;
+    *ret = vm_int(0);
+    return 0;
+}
+
+static int bn_ini_key_exists(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                             void *ctx) {
+    return argc == 2 ? ini_exists(vm, args, argc, ret, ctx) : VM_BUILTIN_BAD_ARGS;
+}
+
+static int bn_ini_section_exists(Vm *vm, const VmVal *args, int argc,
+                                 VmVal *ret, void *ctx) {
+    return argc == 1 ? ini_exists(vm, args, argc, ret, ctx) : VM_BUILTIN_BAD_ARGS;
+}
+
 int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink) {
     sink->audio = gml_audio_init();
+    sink->ini_open = 0;
+    sink->ini_empty = (VmVal){ .tag = VT_UNDEF };
     return vm_register_builtin(vm, "audio_channel_num", 1,
                                bn_audio_channel_num, &sink->audio)
         || vm_register_builtin(vm, "randomize", 0, bn_randomize, 0)
@@ -198,6 +284,13 @@ int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink) {
         || vm_register_builtin(vm, "irandom_range", 2, bn_irandom_range, 0)
         || vm_register_builtin(vm, "variable_global_exists", 1,
                                bn_variable_global_exists, 0)
+        || vm_register_builtin(vm, "ini_open", 1, bn_ini_open, sink)
+        || vm_register_builtin(vm, "ini_close", 0, bn_ini_close, sink)
+        || vm_register_builtin(vm, "ini_read_real", 3, bn_ini_read_real, sink)
+        || vm_register_builtin(vm, "ini_read_string", 3, bn_ini_read_string, sink)
+        || vm_register_builtin(vm, "ini_key_exists", 2, bn_ini_key_exists, sink)
+        || vm_register_builtin(vm, "ini_section_exists", 1, bn_ini_section_exists, sink)
+        /* Writes, deletes and opening serialized data are unsupported. */
         || vm_register_builtin(vm, "steam_initialised", 0,
                                bn_steam_initialised, 0)
         || vm_register_builtin(vm, "os_get_language", 0, bn_os_get_language, 0)
@@ -263,7 +356,8 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
     if (!vm) return -1;
     int rc = -1;
     DrawSink sink = { out->draw_cmds, SCENE_DRAW_CMDS_MAX,
-                      &out->draw_cmd_count, &out->draw_cmds_dropped, 0, {0} };
+                      &out->draw_cmd_count, &out->draw_cmds_dropped, 0,
+                      {0}, 0, {0} };
     if (scene_register_draw_builtins(vm, &sink))
         goto done;
     if (vm_link(vm)) goto done;

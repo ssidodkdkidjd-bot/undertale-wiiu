@@ -24,6 +24,15 @@ typedef struct {
 
 typedef struct Vm Vm;
 
+/* Builtins return zero, -1 for an unspecified failure, or one of these
+   fixed failures. Return values never encode argument content. */
+enum {
+    VM_BUILTIN_BAD_ARGS = -2,
+    VM_BUILTIN_INI_ALREADY_OPEN = -3,
+    VM_BUILTIN_INI_CLOSED = -4,
+    VM_BUILTIN_INI_NAME = -5,
+};
+
 typedef int (*VmBuiltinFn)(Vm *vm, const VmVal *args, int argc, VmVal *ret,
                            void *ctx);
 
@@ -118,6 +127,10 @@ typedef enum {
     VM_ERR_ARRAY_TYPES = 52,
     VM_ERR_ARRAY_INDEX = 53,
     VM_ERR_DUP_EXTRA = 54,
+    VM_ERR_BUILTIN_BAD_ARGS = 55,
+    VM_ERR_INI_ALREADY_OPEN = 56,
+    VM_ERR_INI_CLOSED = 57,
+    VM_ERR_INI_NAME = 58,
 } VmErrorCode;
 
 typedef struct {
@@ -125,8 +138,7 @@ typedef struct {
     uint32_t pc;       /* absolute archive offset for this failure site */
     int32_t entry;     /* CODE index for an executing/validated entry, or -1 */
     int16_t opcode;    /* instruction family byte if known, or -1 */
-    int16_t builtin;   /* public-builtin catalog index for
-                          VM_ERR_UNRESOLVED_FUNCTION, or -1 */
+    int16_t builtin;   /* public-builtin catalog index for a failed call, or -1 */
     uint16_t name_len; /* unresolved call: name length only */
     int16_t argc;      /* unresolved call: argument count at the site */
     uint8_t prefixed;  /* unresolved call: name has the script prefix */

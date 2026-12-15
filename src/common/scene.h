@@ -91,6 +91,8 @@ typedef struct {
     uint32_t *dropped;
     uint32_t color;
     GmlAudio audio;  /* shared by this run, not the process */
+    int ini_open;    /* one handle in the empty in-memory INI namespace */
+    VmVal ini_empty; /* cached serialization for this VM */
 } SceneDrawSink;
 
 int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink);

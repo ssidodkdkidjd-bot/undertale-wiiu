@@ -383,3 +383,16 @@ log. Verified against synthetic archives: a supported one completes 60
 frames, one whose Create calls an unimplemented function stops at the
 create stage with the name withheld, and one without a startup room
 stops at the room stage.
+
+## Read-only INI subset
+
+The [GameMaker Studio 1.4 INI reference](https://www.hitscan.org/dadiospice/002_reference/file%20handling/ini%20files/index.html)
+documents a single open INI file and typed defaults for missing keys. The
+runner implements an empty per-run in-memory namespace. It accepts logical
+filenames (one path component, at most 128 bytes) without accessing any
+filesystem. Each name is therefore absent by design: reads return the
+supplied defaults and existence checks return false. `ini_close` returns
+an empty string for this empty document. An open while already open and
+reads or close without an open document are rejected. No INI files are
+loaded, created, modified or persisted. Write, delete and open-from-string
+functions remain unsupported.

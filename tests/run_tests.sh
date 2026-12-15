@@ -142,6 +142,30 @@ check "scene: Steam status is false with no Steam integration" \
     "1" \
     "$(./gmlrun scene tests/fixture_steam_status.win 41 room | grep -c 'instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=81$')"
 
+for ini_case in reads double closed path type write; do
+    python3 tests/gen_fixture.py "tests/fixture_ini_$ini_case.win" "--scene-ini-$ini_case"
+done
+check "scene: INI returns typed defaults, false existence checks and empty close text" \
+    "1" \
+    "$(./gmlrun scene tests/fixture_ini_reads.win 41 room | grep -c 'instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=62$')"
+for ini_case in double closed path type; do
+    case "$ini_case" in
+        double) code=56; builtin=ini_open ;;
+        closed) code=57; builtin=ini_read_real ;;
+        path) code=58; builtin=ini_open ;;
+        type) code=55; builtin=ini_open ;;
+    esac
+    output=$(./gmlrun diagnose "tests/fixture_ini_$ini_case.win")
+    check "diagnostic: INI rejects $ini_case with fixed reason" "1" \
+        "$(printf '%s\n' "$output" | grep -c "diagnostic: VM-$code:")"
+    check "diagnostic: names the public builtin for $ini_case" "1" \
+        "$(printf '%s\n' "$output" | grep -c "diagnostic: builtin: $builtin$")"
+    check "diagnostic: no logical names for $ini_case" "0" \
+        "$(printf '%s\n' "$output" | grep -Ec '(one|two|no)\.ini')"
+done
+check "diagnostic: INI writes are unsupported" "1" \
+    "$(./gmlrun diagnose tests/fixture_ini_write.win | grep -c 'unresolved builtin: ini_write_string$')"
+
 python3 tests/gen_fixture.py tests/fixture_os_language.win --scene-os-language
 
 python3 tests/gen_fixture.py tests/fixture_audio_chan.win --scene-audio-chan
