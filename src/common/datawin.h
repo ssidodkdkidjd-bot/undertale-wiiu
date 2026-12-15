@@ -115,7 +115,8 @@ int dw_codelocals_def(const DwFile *dw, uint32_t index, DwCodeLocals *out);
 /* ROOM record fields used by the scene runner. */
 typedef struct {
     uint32_t name, caption;
-    uint32_t width, height, speed;
+    uint32_t width, height, speed, persistent;
+    int32_t creation_code_id;
     uint32_t obj_list_off;   /* absolute offset of the GameObjects list */
 } DwRoomDef;
 
@@ -134,6 +135,8 @@ int dw_objt_def(const DwFile *dw, uint32_t index, DwObjDef *out);
 int dw_room_def(const DwFile *dw, uint32_t index, DwRoomDef *out);
 /* Startup room index from the GEN8 room order list, or -1 when absent. */
 int dw_startup_room(const DwFile *dw);
+/* Successor in GEN8 order, or -1 for absent/ambiguous/invalid order. */
+int dw_next_room(const DwFile *dw, int32_t current);
 /* Room instance i of a room, read through the GameObjects pointer table. */
 int dw_room_instance(const DwFile *dw, const DwRoomDef *room, uint32_t index,
                      DwInstance *out);
@@ -146,6 +149,10 @@ int dw_objt_event_code(const DwFile *dw, const DwObjDef *obj,
    (Step 0/1/2 = normal/begin/end, Draw 0/72/73 = normal/begin/end). */
 int dw_objt_event_code_subtype(const DwFile *dw, const DwObjDef *obj,
                                uint32_t event_type, uint32_t subtype);
+/* For lifecycle events, require a unique matching event and one valid
+   action. Zero with *code == -1 means absent; -1 means unsupported data. */
+int dw_objt_event_single_action(const DwFile *dw, const DwObjDef *obj,
+                                uint32_t type, uint32_t subtype, int *code);
 /* FUNC definitions (counted v15/v16 list). */
 int dw_func_def(const DwFile *dw, uint32_t index, DwRefDef *out);
 
