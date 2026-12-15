@@ -37,6 +37,9 @@ typedef struct {
 #define SCENE_EVENT_DRAW 8
 #define SCENE_EVENT_OTHER 7
 #define SCENE_OTHER_GAME_START 2
+#define SCENE_OTHER_ROOM_START 4
+#define SCENE_OTHER_ROOM_END 5
+#define SCENE_ROOM_CAP 64
 
 typedef struct {
     uint32_t object_index; /* into the OBJT table */
@@ -81,6 +84,23 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out);
    if dispatched, 0 if absent, -1 on failure. */
 int scene_game_start(DwFile *dw, Vm *vm, uint32_t object_index, int slot);
 
+/* Shared room transition state for scene and diagnostic. The current room
+   and one pending successor are room resource indexes, not order slots. */
+typedef struct {
+    DwFile *dw;
+    int32_t current, pending;
+    int allow_request, completed;
+    const char *failure; /* fixed runner reason, not archive data */
+    int vm_failed;
+} SceneRoomFlow;
+
+int scene_room_entry_hooks(SceneRoomFlow *flow, Vm *vm,
+                           const SceneObjectResult *objects, uint32_t count);
+/* Call only after a root event returns. 0 = no request, 1 = room changed,
+   -1 = stopped. On success the caller abandons remaining outgoing events. */
+int scene_room_commit(SceneRoomFlow *flow, Vm *vm, SceneObjectResult *objects,
+                      uint32_t *count, uint32_t cap);
+
 /* Draw-API command sink used by the draw builtins; the diagnostic owns
    a small one so draw_set_color/draw_rectangle/draw_sprite resolve the
    same way outside a scene run. */
@@ -93,6 +113,7 @@ typedef struct {
     GmlAudio audio;  /* shared by this run, not the process */
     int ini_open;    /* one handle in the empty in-memory INI namespace */
     VmVal ini_empty; /* cached serialization for this VM */
+    SceneRoomFlow *room; /* NULL for an explicit-placement scene */
 } SceneDrawSink;
 
 int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink);
