@@ -136,6 +136,12 @@ check "diagnostic: prefixed-script fixture completes 60 frames" \
     "1" \
     "$(./gmlrun diagnose tests/fixture_prefixed_script.win | grep -c 'diagnostic completed')"
 
+python3 tests/gen_fixture.py tests/fixture_steam_status.win --scene-steam-status
+
+check "scene: Steam status is false with no Steam integration" \
+    "1" \
+    "$(./gmlrun scene tests/fixture_steam_status.win 41 room | grep -c 'instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=81$')"
+
 python3 tests/gen_fixture.py tests/fixture_os_language.win --scene-os-language
 
 python3 tests/gen_fixture.py tests/fixture_audio_chan.win --scene-audio-chan
