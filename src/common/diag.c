@@ -113,6 +113,7 @@ int diag_run(const void *data, size_t size, DiagReport *out) {
     int32_t objects[DIAG_MAX_INSTANCES];
     int32_t creates[DIAG_MAX_INSTANCES];
     int32_t ccs[DIAG_MAX_INSTANCES];
+    int slots[DIAG_MAX_INSTANCES];
     for (uint32_t i = 0; i < n; i++) {
         DwInstance inst;
         if (dw_room_instance(&dw, &room, i, &inst)) {
@@ -124,14 +125,15 @@ int diag_run(const void *data, size_t size, DiagReport *out) {
                       i, inst.object_id);
             goto done;
         }
-        for (uint32_t j = 0; j < i; j++)
-            if (objects[j] == inst.object_id) {
-                diag_stop(out, 3, "placements: instances %u and %u share an "
-                          "object; the current one-instance-per-object model "
-                          "stops here", j, i);
-                goto done;
-            }
         objects[i] = inst.object_id;
+        slots[i] = vm_instance_add(vm, inst.instance_id
+                                   ? (int32_t)inst.instance_id
+                                   : (int32_t)(i + 1));
+        if (slots[i] < 0) {
+            diag_stop(out, 3, "placements: too many instances for this "
+                      "build (cap %d)", DIAG_MAX_INSTANCES);
+            goto done;
+        }
         DwObjDef obj;
         if (dw_objt_def(&dw, (uint32_t)inst.object_id, &obj)) {
             diag_stop(out, 3, "placements: object %d is not readable",
@@ -146,18 +148,18 @@ int diag_run(const void *data, size_t size, DiagReport *out) {
             goto done;
         }
     }
-    diag_line(out, "placements: %u instances, all objects unique", n);
+    diag_line(out, "placements: %u instances with isolated state", n);
 
     /* per-call error state is reset inside vm_call_code (PR #7 fix) */
     for (uint32_t i = 0; i < n; i++) {
         VmVal ret = vm_int(0);
         if (creates[i] >= 0
-            && vm_call_code(vm, creates[i], NULL, 0, &ret)) {
+            && vm_call_code_self(vm, creates[i], slots[i], NULL, 0, &ret)) {
             diag_vm_stop(out, vm, 4, "create: instance", i, objects[i]);
             goto done;
         }
         if (ccs[i] >= 0
-            && vm_call_code(vm, ccs[i], NULL, 0, &ret)) {
+            && vm_call_code_self(vm, ccs[i], slots[i], NULL, 0, &ret)) {
             diag_vm_stop(out, vm, 4, "creation code: instance", i, objects[i]);
             goto done;
         }
@@ -183,7 +185,7 @@ int diag_run(const void *data, size_t size, DiagReport *out) {
                 if (seq[k] < 0)
                     continue;
                 VmVal ret = vm_int(0);
-                if (vm_call_code(vm, seq[k], NULL, 0, &ret)) {
+                if (vm_call_code_self(vm, seq[k], slots[i], NULL, 0, &ret)) {
                     diag_vm_stop(out, vm, 5, "frames: frame", f, objects[i]);
                     goto done;
                 }

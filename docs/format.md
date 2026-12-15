@@ -307,8 +307,10 @@ binary ROOM chunk: the startup room follows the GEN8 room-order list (the
 NumberCount + Numbers tail, formerly PaddingNumbers), and each room's
 GameObjects are the verified pointer table described above. Creation
 code running after the Create event is documented GML behavior, verified
-here only against synthetic fixtures. One placement per object index;
-instance variables use the VM's self-core storage. Event code returns a
+here only against synthetic fixtures. Several placements of the same
+object are supported: each placement gets a VM instance slot whose self
+(InstanceType -1) variables are isolated, and creation code runs in the
+placing instance's context. Globals stay shared. Event code returns a
 status value by synthetic contract.
 
 Within a frame, each object's Step and Draw lists dispatch in the

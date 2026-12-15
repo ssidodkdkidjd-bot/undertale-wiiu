@@ -10,6 +10,7 @@
 #define VM_BUILTINS_MAX 256
 #define VM_HEAP_INIT (1 << 16)
 #define VM_BUDGET 10000000u
+#define VM_INSTANCES_MAX 64
 
 /* variable/function reference site kinds */
 #define SITE_VAR 0
@@ -18,8 +19,16 @@
 typedef struct {
     char *name;      /* owned copy */
     int is_local;    /* resolved with InstanceType -7 at least once */
-    VmVal value;     /* globals/self-core storage */
+    int32_t inst_type; /* VARI InstanceType: -1 self, -5 global, -6 builtin, -7 local */
+    VmVal value;     /* globals/self-core storage (no instance context) */
 } VmVar;
+
+/* One placed instance: isolated storage for self (-1) variables. */
+typedef struct {
+    int32_t id;      /* instance id from the ROOM record (informational) */
+    VmVal *ivars;    /* sparse, parallel to vm->vars */
+    int ivars_cap;
+} VmInst;
 
 typedef struct {
     uint32_t addr;   /* absolute address of the reference block (block 2) */
@@ -44,6 +53,7 @@ typedef struct {
     int nargs;
     VmVal *locals;   /* parallel to vm->vars, sparse by var id */
     int locals_cap;
+    int self_inst;   /* instance slot running this frame, or -1 */
 } VmFrame;
 
 struct Vm {
@@ -55,6 +65,9 @@ struct Vm {
 
     VmVar vars[VM_VARS_MAX];
     int nvars;
+
+    VmInst insts[VM_INSTANCES_MAX];
+    int ninsts;
 
     VmSite sites[VM_SITES_MAX];
     int nsites;
@@ -154,6 +167,7 @@ Vm *vm_create(DwFile *dw) {
 void vm_destroy(Vm *vm) {
     if (!vm) return;
     for (int i = 0; i < vm->nvars; i++) free(vm->vars[i].name);
+    for (int i = 0; i < vm->ninsts; i++) free(vm->insts[i].ivars);
     for (int i = 0; i < vm->nfuncs; i++) free(vm->funcs[i].name);
     free(vm->heap);
     free(vm);
@@ -165,18 +179,28 @@ int vm_get_error(const Vm *vm, char *buf, size_t n) {
     return 1;
 }
 
-static int vm_intern_var(Vm *vm, const char *name, int is_local) {
+static int vm_intern_var(Vm *vm, const char *name, int is_local,
+                         int inst_type) {
     for (int i = 0; i < vm->nvars; i++)
-        if (strcmp(vm->vars[i].name, name) == 0) {
-            if (is_local) vm->vars[i].is_local = 1;
+        if (vm->vars[i].inst_type == inst_type
+            && strcmp(vm->vars[i].name, name) == 0)
             return i;
-        }
     if (vm->nvars >= VM_VARS_MAX) return -1;
     VmVar *v = &vm->vars[vm->nvars];
     v->name = strdup(name);
     v->is_local = is_local;
+    v->inst_type = inst_type;
     v->value = vm_undef();
     return vm->nvars++;
+}
+
+int vm_instance_add(Vm *vm, int32_t id) {
+    if (vm->ninsts >= VM_INSTANCES_MAX) return -1;
+    VmInst *in = &vm->insts[vm->ninsts];
+    in->id = id;
+    in->ivars = NULL;
+    in->ivars_cap = 0;
+    return vm->ninsts++;
 }
 
 static int vm_add_func(Vm *vm, const char *name, int min_args, VmBuiltinFn fn,
@@ -331,7 +355,8 @@ int vm_link(Vm *vm) {
                 return vm_fail(vm, "bad VARI name", i);
             /* Locals (InstanceType -7) chain like other variables and use
                frame-local storage; CodeLocals is debugger metadata. */
-            int id = vm_intern_var(vm, vname, rd.instance_type == -7);
+            int id = vm_intern_var(vm, vname, rd.instance_type == -7,
+                                   rd.instance_type);
             if (id < 0)
                 return vm_fail(vm, "variable table full", 0);
             if (rd.first_address &&
@@ -380,11 +405,13 @@ int vm_link(Vm *vm) {
            the variable type only, so we check the instruction block (block 1
            sits 4 bytes before the reference block). */
         int is_local = 0;
+        int16_t inst_type = 0;
         if (bk_in(&dw->file, rd.first_address, 8)) {
             int16_t inst = bk_i16(&dw->file, rd.first_address - 4 + 1);
             is_local = (inst == -7);
+            inst_type = inst;
         }
-        int id = vm_intern_var(vm, vname, is_local);
+        int id = vm_intern_var(vm, vname, is_local, inst_type);
         if (id < 0)
             return vm_fail(vm, "variable table full", 0);
         if (vm_walk_chain(vm, rd.first_address, rd.occurrences, SITE_VAR, id))
@@ -419,6 +446,14 @@ static VmVal vm_var_get(Vm *vm, VmFrame *fr, int var_id) {
             return fr->locals[var_id];
         return vm_undef();
     }
+    /* self (-1) variables live in per-instance storage when the running
+       frame is bound to an instance; otherwise the core slot is used. */
+    if (v->inst_type == -1 && fr && fr->self_inst >= 0) {
+        VmInst *in = &vm->insts[fr->self_inst];
+        if (var_id < in->ivars_cap && in->ivars[var_id].tag != VT_UNDEF)
+            return in->ivars[var_id];
+        return vm_undef();
+    }
     return v->value;
 }
 
@@ -434,6 +469,19 @@ static void vm_var_set(Vm *vm, VmFrame *fr, int var_id, VmVal val) {
             fr->locals_cap = nc;
         }
         fr->locals[var_id] = val;
+        return;
+    }
+    if (v->inst_type == -1 && fr && fr->self_inst >= 0) {
+        VmInst *in = &vm->insts[fr->self_inst];
+        if (var_id >= in->ivars_cap) {
+            int nc = var_id + 16;
+            VmVal *nl = realloc(in->ivars, sizeof(VmVal) * (size_t)nc);
+            if (!nl) { vm_fail(vm, "instance state allocation failed", 0); return; }
+            for (int i = in->ivars_cap; i < nc; i++) nl[i] = vm_undef();
+            in->ivars = nl;
+            in->ivars_cap = nc;
+        }
+        in->ivars[var_id] = val;
         return;
     }
     v->value = val;
@@ -456,14 +504,15 @@ static int vm_argument_index(const char *name) {
 
 /* ------------------------------------------------------------ exec */
 
-static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
-                   VmVal *ret);
+static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
+                   const VmVal *args, int nargs, VmVal *ret);
 
-static int vm_invoke_func(Vm *vm, int func_id, const VmVal *args, int argc,
-                          VmVal *ret, uint32_t pc) {
+static int vm_invoke_func(Vm *vm, int func_id, int self_inst,
+                          const VmVal *args, int argc, VmVal *ret,
+                          uint32_t pc) {
     VmFunc *f = &vm->funcs[func_id];
     if (f->code_index >= 0)
-        return vm_exec(vm, f->code_index, args, argc, ret);
+        return vm_exec(vm, f->code_index, self_inst, args, argc, ret);
     if (f->fn)
         return f->fn(vm, args, argc, ret, f->ctx);
     snprintf(vm->error, sizeof vm->error,
@@ -657,8 +706,8 @@ done:
     return rc;
 }
 
-static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
-                   VmVal *ret) {
+static int vm_exec(Vm *vm, int32_t code_index, int self_inst,
+                   const VmVal *args, int nargs, VmVal *ret) {
     DwCodeEntry ce;
     if (dw_code_entry(vm->dw, (uint32_t)code_index, &ce))
         return vm_fail(vm, "bad code entry", 0);
@@ -672,6 +721,7 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
     fr.code_len = ce.length;
     fr.entry_off = ce.entry_offset;
     fr.nlocals_decl = ce.locals_count;
+    fr.self_inst = self_inst;
     fr.nargs = nargs > 16 ? 16 : nargs;
     for (int i = 0; i < fr.nargs; i++) fr.args[i] = args[i];
 
@@ -862,9 +912,9 @@ static int vm_exec(Vm *vm, int32_t code_index, const VmVal *args, int nargs,
             for (int i = n - 1; i >= 0; i--)
                 fargs[i] = vm_pop(vm);
             if (vm->error[0]) goto out;
-            /* script call: set up args on the callee frame via vm_exec2 */
+            /* script call: args and the caller's instance context */
             VmVal rv = vm_undef();
-            int crc = vm_invoke_func(vm, s->id, fargs, n, &rv, pc);
+            int crc = vm_invoke_func(vm, s->id, fr.self_inst, fargs, n, &rv, pc);
             if (crc) goto out;
             if (vm_push(vm, rv)) goto out;
             break;
@@ -891,8 +941,8 @@ out:
     return rc;
 }
 
-int vm_call_code(Vm *vm, int32_t code_index, const VmVal *args, int argc,
-                 VmVal *ret) {
+int vm_call_code_self(Vm *vm, int32_t code_index, int self_inst,
+                      const VmVal *args, int argc, VmVal *ret) {
     if (vm_check_code_version(vm)) return -1;
     if (!vm->linked_done && vm_link(vm)) {
         char eb[160];
@@ -902,8 +952,15 @@ int vm_call_code(Vm *vm, int32_t code_index, const VmVal *args, int argc,
     vm->error[0] = 0;
     if (code_index < 0 || code_index >= (int32_t)vm->dw->code_count)
         return vm_fail(vm, "bad code entry index", 0);
+    if (self_inst < -1 || self_inst >= vm->ninsts)
+        return vm_fail(vm, "bad instance slot", 0);
     vm->budget = VM_BUDGET;
-    return vm_exec(vm, code_index, args, argc, ret);
+    return vm_exec(vm, code_index, self_inst, args, argc, ret);
+}
+
+int vm_call_code(Vm *vm, int32_t code_index, const VmVal *args, int argc,
+                 VmVal *ret) {
+    return vm_call_code_self(vm, code_index, -1, args, argc, ret);
 }
 
 int vm_call_script(Vm *vm, const char *name, const VmVal *args, int argc,
@@ -935,5 +992,5 @@ int vm_call_script(Vm *vm, const char *name, const VmVal *args, int argc,
         return -1;
     }
     vm->budget = VM_BUDGET;
-    return vm_invoke_func(vm, fid, args, argc, ret, 0);
+    return vm_invoke_func(vm, fid, -1, args, argc, ret, 0);
 }

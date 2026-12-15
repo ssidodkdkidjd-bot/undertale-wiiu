@@ -87,7 +87,7 @@ check "v16 linked: unlinked local reference is explicit" \
 python3 tests/gen_fixture.py tests/fixture_scene.win --scene
 
 check "scene: startup room and placements from binary ROOM table" \
-    "$(printf "scene: room 1 (GEN8 order), 2 placements\n  instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=42\n  instance 100002: object 1 create=1 step=41 draw=41 cc_calls=1 status=206\n  draw commands (last frame): 6")" \
+    "$(printf "scene: room 1 (GEN8 order), 3 placements\n  instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=42\n  instance 100002: object 1 create=1 step=41 draw=41 cc_calls=1 status=206\n  instance 100004: object 0 create=1 step=41 draw=41 cc_calls=1 status=142\n  draw commands (last frame): 10")" \
     "$(./gmlrun scene tests/fixture_scene.win 41 room)"
 
 check "scene: frame dispatch follows documented subtype order, not list order" \
@@ -101,7 +101,7 @@ check "scene: OBJT-bound create/step/draw dispatch over 41 frames" \
 python3 tests/gen_fixture.py tests/fixture_diag_unresolved.win --scene-unresolved
 
 check "diagnostic: supported synthetic archive completes 60 frames" \
-    "diagnostic: frames: 60 frames dispatched for 2 instances" \
+    "diagnostic: frames: 60 frames dispatched for 3 instances" \
     "$(./gmlrun diagnose tests/fixture_scene.win | grep 'frames:')"
 
 check "diagnostic: unresolved call stops at the create stage" \
