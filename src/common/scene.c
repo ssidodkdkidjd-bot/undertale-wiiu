@@ -100,6 +100,16 @@ static int place_from_room(DwFile *dw, int32_t room_index, SceneResult *out) {
     return n;
 }
 
+int scene_game_start(DwFile *dw, Vm *vm, uint32_t object_index, int slot) {
+    DwObjDef obj;
+    if (dw_objt_def(dw, object_index, &obj)) return -1;
+    int code = dw_objt_event_code_subtype(dw, &obj, SCENE_EVENT_OTHER,
+                                        SCENE_OTHER_GAME_START);
+    if (code < 0) return 0;
+    VmVal result = vm_int(0);
+    return vm_call_code_self(vm, code, slot, NULL, 0, &result) ? -1 : 1;
+}
+
 int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
     if (!out) return -1;
     memset(out, 0, sizeof *out);
@@ -154,6 +164,16 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
             VmVal ret = vm_int(0);
             if (vm_call_code_self(vm, res->creation_code, slot, NULL, 0, &ret)) goto done;
             res->cc_calls++;
+        }
+    }
+    /* Game Start runs once, after every placed instance's Create and
+       instance creation code. Explicit placements model no room. */
+    if (!plan->placements && (int32_t)out->room_index == dw_startup_room(dw)) {
+        for (uint32_t i = 0; i < out->count; i++) {
+            SceneObjectResult *res = &out->objects[i];
+            int dispatched = scene_game_start(dw, vm, res->object_index, (int)i);
+            if (dispatched < 0) goto done;
+            res->game_start_calls = (uint32_t)dispatched;
         }
     }
     /* documented frame order: begin step, step, end step, then
