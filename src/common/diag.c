@@ -50,6 +50,9 @@ static void diag_vm_stop(DiagReport *r, Vm *vm, int stage, const char *what,
         diag_line(r, "call: name_len=%u args=%d script_prefix=%u",
                   (unsigned)failure.name_len, (int)failure.argc,
                   (unsigned)failure.prefixed);
+    if (failure.code != VM_ERR_UNRESOLVED_FUNCTION &&
+        vm_public_builtin(failure.builtin))
+        diag_line(r, "builtin: %s", vm_public_builtin(failure.builtin));
     if (failure.code == VM_ERR_VAR_REFERENCE
         || failure.code == VM_ERR_ARRAY_TARGET)
         diag_line(r, "var: ref_type=0x%02x inst=%d",
@@ -84,7 +87,7 @@ int diag_run(const void *data, size_t size, DiagReport *out) {
        throwaway sink: a Draw event calling them is not unsupported. */
     SceneDrawCmd cmds[8];
     uint32_t cmd_count = 0, cmd_dropped = 0;
-    SceneDrawSink sink = { cmds, 8, &cmd_count, &cmd_dropped, 0, {0} };
+    SceneDrawSink sink = { cmds, 8, &cmd_count, &cmd_dropped, 0, {0}, 0, {0} };
     if (scene_register_draw_builtins(vm, &sink)) {
         diag_stop(out, 1, "link: could not register draw builtins");
         goto done;
