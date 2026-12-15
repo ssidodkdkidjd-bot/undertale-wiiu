@@ -58,6 +58,9 @@ static void diag_vm_stop(DiagReport *r, Vm *vm, int stage, const char *what,
         diag_line(r, "call: name_len=%u args=%d script_prefix=%u",
                   (unsigned)failure.name_len, (int)failure.argc,
                   (unsigned)failure.prefixed);
+    if (failure.code == VM_ERR_UNRESOLVED_FUNCTION && failure.scpt)
+        diag_line(r, "call resource: %s", failure.scpt == 2
+                  ? "SCPT name has no code" : "no exact SCPT match");
     if (failure.code != VM_ERR_UNRESOLVED_FUNCTION &&
         vm_public_builtin(failure.builtin))
         diag_line(r, "builtin: %s", vm_public_builtin(failure.builtin));
