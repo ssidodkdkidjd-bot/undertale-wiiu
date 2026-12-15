@@ -622,7 +622,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                 bad_insn=False, quote_name=False, stack_fail=False,
                 branch_flag=False, branch_magic=False, catalog_call=False,
                 prefixed_script=False, os_language=False,
-                upper_bad_arg=False, array_ref=False):
+                upper_bad_arg=False, array_ref=False,
+                array_roundtrip=False, array_bad_target=False):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -700,6 +701,12 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
             self.buf += bytes((inst & 0xFF, (inst >> 8) & 0xFF, 5, op))
             self.buf += bytes((0, 0, 0, rtype))
 
+        def pop_doc(self, inst, name, types, rtype):
+            # Documented layout: instance int16 low, TypePair byte, opcode.
+            self._site(name)
+            self.buf += bytes((inst & 0xFF, (inst >> 8) & 0xFF, types, 0x45))
+            self.buf += bytes((0, 0, 0, rtype))
+
         def pop(self, inst, name, rtype=NORMAL):
             self._site(name)
             self.buf += bytes((2 | 5 << 4, inst & 0xFF, (inst >> 8) & 0xFF, 0x45))
@@ -714,9 +721,20 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         # Synthetic non-catalog name: the report must withhold it.
         ac.pushi16(1); ac.call('fixture_private_sound', 1); ac.popz()
     if array_ref:
-        # Store through a non-normal reference type byte (0x00); the VM
-        # must stop with VM-36 and report the numeric type and instance.
-        ac.pushi32(1); ac.pop(-1, 'fixture_array_var', rtype=0x00)
+        # Reference type 0x80 (stack top) is not modelled: stop with VM-36
+        # and report the numeric type and instance field.
+        ac.pushi32(1); ac.pop_doc(-1, 'fixture_stack_var', 0x25, 0x80)
+    if array_roundtrip:
+        # arr[3] = 42 on the global scope, then a_count = arr[3].
+        ac.pushi16(42); ac.pushi16(-5); ac.pushi16(3)
+        ac.pop_doc(0, 'fixture_array_var', 0x25, 0x00)
+        ac.pushi16(-5); ac.pushi16(3)
+        ac.pushref(0xC3, 0, 'fixture_array_var', rtype=0x00)
+        ac.pop(-1, 'a_count')
+    if array_bad_target:
+        # An object-id instance target is outside the model: VM-51.
+        ac.pushi16(42); ac.pushi16(7); ac.pushi16(3)
+        ac.pop_doc(0, 'fixture_array_var', 0x25, 0x00)
     if upper_bad_arg:
         # string_upper needs a string; an integer argument must stop with
         # the builtin-failure code, not convert silently.
@@ -814,6 +832,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                  ('g_cc', -5, 2, sites['g_cc']),
                  ('d_count', -1, 3, sites['d_count'])]
     if array_ref:
+        var_specs.append(('fixture_stack_var', -1, 4, sites['fixture_stack_var']))
+    if array_roundtrip or array_bad_target:
         var_specs.append(('fixture_array_var', -1, 4, sites['fixture_array_var']))
     if link_scale:
         var_specs = [(f'fixture_var_{i}', -5, i, []) for i in range(12000)] + var_specs
@@ -1038,7 +1058,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
             nxt = 0 if j + 1 == len(addrs) else addrs[j + 1] - a
             code_body[rel + 4:rel + 7] = struct.pack('<i', nxt)[0:3]
             # only the array fixture's own variable carries another type
-            code_body[rel + 7] = 0x00 if name == 'fixture_array_var' else NORMAL
+            code_body[rel + 7] = {'fixture_array_var': 0x00,
+                                  'fixture_stack_var': 0x80}.get(name, NORMAL)
         vari_body += struct.pack('<IiiII', name_ptr[name], itype, varid,
                                  len(addrs), addrs[0] if addrs else 0)
     # FUNC with patched chains (same encoding, type byte 0)
@@ -1180,6 +1201,8 @@ if __name__ == '__main__':
             else build_scene(branch_magic=True) if sys.argv[2:] == ["--scene-branch-magic"]
             else build_scene(prefixed_script=True) if sys.argv[2:] == ["--scene-prefixed-script"]
             else build_scene(array_ref=True) if sys.argv[2:] == ["--scene-array-ref"]
+            else build_scene(array_roundtrip=True) if sys.argv[2:] == ["--scene-array-roundtrip"]
+            else build_scene(array_bad_target=True) if sys.argv[2:] == ["--scene-array-bad-target"]
             else build_scene(upper_bad_arg=True) if sys.argv[2:] == ["--scene-upper-bad-arg"]
             else build_scene(os_language=True) if sys.argv[2:] == ["--scene-os-language"]
             else build_scene(catalog_call=True) if sys.argv[2:] == ["--scene-catalog-call"]
