@@ -1,4 +1,3 @@
-#include "gmlaudio.h"
 #include "gmlrand.h"
 #include "gmlstr.h"
 #include "scene.h"
@@ -119,15 +118,13 @@ static int bn_variable_global_exists(Vm *vm, const VmVal *args, int argc,
    many sounds can play at once (default 128), with lower-priority sounds
    evicted past the limit. There is no mixer or playback yet; the count is
    stored, validated and readable so later playback must enforce it. */
-static GmlAudio scene_audio_state = { GML_AUDIO_DEFAULT_CHANNELS };
-
 static int bn_audio_channel_num(Vm *vm, const VmVal *args, int argc,
                                 VmVal *ret, void *ctx) {
-    (void)ctx;
-    if (argc < 1) return -1;
-    if (gml_audio_set_channels(&scene_audio_state,
-                               (int32_t)vm_to_int(vm, args[0])))
-        return -1;
+    if (argc != 1 || (args[0].tag != VT_F64 && args[0].tag != VT_I32 &&
+                      args[0].tag != VT_I64)) return -1;
+    double n = vm_to_real(vm, args[0]);
+    if (!(n >= 1 && n <= GML_AUDIO_MAX_CHANNELS) || n != (int32_t)n ||
+        gml_audio_set_channels(ctx, (int32_t)n)) return -1;
     *ret = vm_int(0);
     return 0;
 }
@@ -182,8 +179,9 @@ static int bn_irandom_range(Vm *vm, const VmVal *args, int argc, VmVal *ret,
 }
 
 int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink) {
+    sink->audio = gml_audio_init();
     return vm_register_builtin(vm, "audio_channel_num", 1,
-                               bn_audio_channel_num, 0)
+                               bn_audio_channel_num, &sink->audio)
         || vm_register_builtin(vm, "randomize", 0, bn_randomize, 0)
         || vm_register_builtin(vm, "random", 1, bn_random, 0)
         || vm_register_builtin(vm, "irandom", 1, bn_irandom, 0)
@@ -254,7 +252,7 @@ int scene_run(DwFile *dw, const ScenePlan *plan, SceneResult *out) {
     if (!vm) return -1;
     int rc = -1;
     DrawSink sink = { out->draw_cmds, SCENE_DRAW_CMDS_MAX,
-                      &out->draw_cmd_count, &out->draw_cmds_dropped, 0 };
+                      &out->draw_cmd_count, &out->draw_cmds_dropped, 0, {0} };
     if (scene_register_draw_builtins(vm, &sink))
         goto done;
     if (vm_link(vm)) goto done;
