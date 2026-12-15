@@ -24,6 +24,7 @@ typedef struct {
     int is_local;    /* resolved with InstanceType -7 at least once */
     int32_t inst_type; /* VARI InstanceType: -1 self, -5 global, -6 builtin, -7 local */
     VmVal value;     /* globals/self-core storage (no instance context) */
+    int assigned;    /* global/core slot or global array element was stored */
 } VmVar;
 
 /* One placed instance: isolated storage for self (-1) variables. */
@@ -298,6 +299,17 @@ void vm_destroy(Vm *vm) {
     free(vm->heap);
     free(vm->arr);
     free(vm);
+}
+
+/* variable_global_exists: true once a global (-5) variable of that name has
+   been stored (directly or as an array element). */
+int vm_global_exists(const Vm *vm, const char *name) {
+    for (int i = 0; i < vm->nvars; i++) {
+        const VmVar *v = &vm->vars[i];
+        if (v->inst_type == -5 && v->assigned && strcmp(v->name, name) == 0)
+            return 1;
+    }
+    return 0;
 }
 
 int vm_get_error(const Vm *vm, char *buf, size_t n) {
@@ -673,6 +685,7 @@ static int vm_arr_set(Vm *vm, int32_t owner, int32_t var, int32_t index,
     while (vm->arr[i].used) i = (i + 1) & mask;
     vm->arr[i] = (VmArrEnt){owner, var, index, 1, val};
     vm->arr_n++;
+    if (owner == -2 && var >= 0 && var < vm->nvars) vm->vars[var].assigned = 1;
     return 0;
 }
 
@@ -735,6 +748,7 @@ static void vm_var_set(Vm *vm, VmFrame *fr, int var_id, VmVal val) {
         return;
     }
     v->value = val;
+    v->assigned = 1;
 }
 
 /* "argument0".."argument15" are builtin variables bound to the call frame. */
