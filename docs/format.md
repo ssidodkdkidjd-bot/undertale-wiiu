@@ -203,11 +203,9 @@ pushenv/popenv and break. The public bytecode-difference notes list no v16
 change to these core instructions, but this coverage is still verified only
 against our own synthetic fixtures, not compiler output.
 
-## Verified v16 reference-chain encoding
+## v16 reference-chain encoding implemented by the runner
 
-Verified against a real GameMaker Studio 1.4 (bytecode 16) archive with
-full structural consistency across every VARI and FUNC chain (aggregate
-counts only; no game content read or retained):
+The VM linker uses the following record layout and rules:
 
 - VARI records (20 bytes, counted from the chunk size): name, InstanceType
   (i32), VarID (i32), Occurrences, FirstAddress. FUNC records (12 bytes,
@@ -291,23 +289,20 @@ types, event dispatch), layouts the file never exercises, or the OBJT
 events-array offset, and structurally equivalent hypotheses may tie. Chain
 walks are capped so corrupt or cyclic data terminates as inconsistent.
 
-## Verified OBJT events layout (WAD16)
+## OBJT events layout implemented by the runner (WAD16)
 
-Verified against a real GameMaker Studio 1.4 archive with full structural
-consistency across every object (aggregate counts only; no game content
-read or retained): each object record is a 44-byte prefix (name, sprite,
+The reader treats each object record as a 44-byte prefix (name, sprite,
 visible, solid, depth, persistent, parent, texture mask, physics flags,
 collision shape), a 9-field physics block, then the events section at
 offset 80. The events section is a pointer list of exactly 13 inner lists,
 one per documented event type; each event is a subtype word plus an
-actions pointer list; each action is 14 words whose documented constants
-hold except the second word (usually 603, not always), and every action's
-CODE index is valid. tools/check_room_layout.py verifies this model.
+actions pointer list. Each action is read as 14 words. The reader treats
+the second word as variable and checks each action's CODE index. The
+synthetic tests exercise this model with `tools/check_room_layout.py`.
 ROOM instance lists anchor at the room record's offset-48 pointer: a
 plain count followed by absolute pointers to 40-byte v16 instance
 records (the documented 36-byte layout plus one extra word at offset
-36; the word was 0xFFFFFFFF throughout the checked archive, which does
-not establish it as a universal v16 requirement). Verified fields:
+36, whose value is not constrained by the reader). Parsed fields:
 X/Y at 0/4, ObjectID at 8, InstanceID at 12, CreationCodeID at 16,
 scale X/Y at 20/24. tools/check_room_layout.py verifies this model too.
 
