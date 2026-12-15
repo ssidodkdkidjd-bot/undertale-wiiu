@@ -122,6 +122,20 @@ check "diagnostic: catalog builtin keeps the structured code line" \
     "1" \
     "$(./gmlrun diagnose tests/fixture_catalog_call.win | grep -c 'VM-22: CODE 0, pc=0x000254, opcode=0xd9')"
 
+check "diagnostic: unresolved call reports only name-free shape facts" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_diag_unresolved.win | grep -c 'call: name_len=21 args=1 script_prefix=0')"
+
+python3 tests/gen_fixture.py tests/fixture_prefixed_script.win --scene-prefixed-script
+
+check "scene: prefixed CODE entry resolves an unprefixed call name" \
+    "1" \
+    "$(./gmlrun scene tests/fixture_prefixed_script.win 41 room | grep -c 'instance 100004: object 0 create=1 step=41 draw=41 cc_calls=1 status=142')"
+
+check "diagnostic: prefixed-script fixture completes 60 frames" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_prefixed_script.win | grep -c 'diagnostic completed')"
+
 check "diagnostic: archive without a startup room stops at room stage" \
     "1" \
     "$(./gmlrun diagnose tests/fixture_v16linked.win | grep -c 'STOPPED at stage 2')"
