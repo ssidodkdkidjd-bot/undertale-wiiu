@@ -86,6 +86,12 @@ uint32_t dw_str_len(const DwFile *dw, uint32_t str_ptr);
 /* CODE entries (v14 through v16). count comes from dw.code_count. */
 int dw_code_entry(const DwFile *dw, uint32_t index, DwCodeEntry *out);
 
+/* Legacy SCPT: pointer-list of resource name and signed CODE index. A
+   zero record pointer or CODE index -1 has no executable target. */
+int dw_scpt_count(const DwFile *dw, uint32_t *count);
+int dw_scpt_def(const DwFile *dw, uint32_t count, uint32_t index,
+                 const char **name, int32_t *code);
+
 /* OBJT object record: documented fixed prefix plus the verified events
    section at offset 80 (docs/format.md). */
 typedef struct {
