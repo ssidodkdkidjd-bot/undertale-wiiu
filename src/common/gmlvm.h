@@ -35,6 +35,8 @@ enum {
     VM_BUILTIN_INI_SECTION_TYPE = -7,
     VM_BUILTIN_INI_KEY_TYPE = -8,
     VM_BUILTIN_INI_DEFAULT_TYPE = -9,
+    VM_BUILTIN_ROOM_SCOPE = -10,
+    VM_BUILTIN_ROOM_NEXT = -11,
 };
 
 typedef int (*VmBuiltinFn)(Vm *vm, const VmVal *args, int argc, VmVal *ret,
@@ -60,6 +62,9 @@ int vm_call_code(Vm *vm, int32_t code_index, const VmVal *args, int argc,
 /* Register a placed instance (isolated self-variable storage) and bind
    calls to it. self_inst -1 runs without an instance context. */
 int vm_instance_add(Vm *vm, int32_t id);
+int vm_call_room_code(Vm *vm, int32_t code_index, VmVal *ret);
+int vm_drop_room_instances(Vm *vm);
+int vm_room_persistence_modified(const Vm *vm);
 int vm_call_code_self(Vm *vm, int32_t code_index, int self_inst,
                       const VmVal *args, int argc, VmVal *ret);
 
@@ -139,6 +144,9 @@ typedef enum {
     VM_ERR_INI_SECTION_TYPE = 60,
     VM_ERR_INI_KEY_TYPE = 61,
     VM_ERR_INI_DEFAULT_TYPE = 62,
+    VM_ERR_ROOM_SCOPE = 63,
+    VM_ERR_ROOM_NEXT = 64,
+    VM_ERR_ROOM_CREATION_SELF = 65,
 } VmErrorCode;
 
 typedef struct {
