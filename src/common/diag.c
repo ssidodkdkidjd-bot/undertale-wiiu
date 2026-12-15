@@ -46,6 +46,10 @@ static void diag_vm_stop(DiagReport *r, Vm *vm, int stage, const char *what,
     }
     diag_stop(r, stage, "%s %u (object %d) failed: %s", what, a, (int)b,
               reason);
+    if (failure.code == VM_ERR_UNRESOLVED_FUNCTION)
+        diag_line(r, "call: name_len=%u args=%d script_prefix=%u",
+                  (unsigned)failure.name_len, (int)failure.argc,
+                  (unsigned)failure.prefixed);
     if (failure.opcode >= 0)
         diag_line(r, "VM-%02u: CODE %d, pc=0x%06x, opcode=0x%02x",
                   (unsigned)failure.code, (int)failure.entry, failure.pc,
