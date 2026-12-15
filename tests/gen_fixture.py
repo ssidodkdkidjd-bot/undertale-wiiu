@@ -715,6 +715,7 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
     if os_language:
         # Zero-argument public builtin whose result is discarded.
         ac.call('os_get_language', 0); ac.popz()
+        ac.call('os_get_region', 0); ac.popz()
     if catalog_call:
         # Public catalog builtin: the report may name it.
         ac.pushi16(1); ac.call('audio_play_sound', 1); ac.popz()
@@ -899,6 +900,7 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         func_specs.append(('fixture_private_sound', sites['fixture_private_sound']))
     if os_language:
         func_specs.append(('os_get_language', sites['os_get_language']))
+        func_specs.append(('os_get_region', sites['os_get_region']))
     if catalog_call:
         func_specs.append(('audio_play_sound', sites['audio_play_sound']))
     if unresolved_start:

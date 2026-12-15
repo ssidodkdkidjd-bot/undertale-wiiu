@@ -71,8 +71,19 @@ static int bn_os_get_language(Vm *vm, const VmVal *args, int argc, VmVal *ret,
     return 0;
 }
 
+/* os_get_region: documented as an ISO 3166-1 code string, or "" when the
+   information is not available. The runner has no console region source
+   yet, so it reports the documented "not available" value. */
+static int bn_os_get_region(Vm *vm, const VmVal *args, int argc, VmVal *ret,
+                            void *ctx) {
+    (void)args; (void)argc; (void)ctx;
+    *ret = vm_cstr(vm, "");
+    return 0;
+}
+
 int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink) {
     return vm_register_builtin(vm, "os_get_language", 0, bn_os_get_language, 0)
+        || vm_register_builtin(vm, "os_get_region", 0, bn_os_get_region, 0)
         || vm_register_builtin(vm, "draw_set_color", 1, bn_set_color, sink)
         || vm_register_builtin(vm, "draw_rectangle", 5, bn_rectangle, sink)
         || vm_register_builtin(vm, "draw_sprite", 4, bn_sprite, sink)
