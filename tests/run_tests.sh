@@ -144,6 +144,25 @@ check "diagnostic: stack failure reports its code and opcode" \
     "1" \
     "$(./gmlrun diagnose tests/fixture_stack_fail.win | grep -c 'VM-20: CODE 0, pc=0x000250, opcode=0x9e')"
 
+python3 tests/gen_fixture.py tests/fixture_branch_flag.win --scene-branch-flag
+python3 tests/gen_fixture.py tests/fixture_branch_magic.win --scene-branch-magic
+
+check "diagnostic: branch with the Int23 flag bit validates and runs" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_branch_flag.win | grep -c 'diagnostic completed: no unsupported startup operation in the first 60 frames')"
+
+check "scene: flagged branch skips the wrong write" \
+    "1" \
+    "$(./gmlrun scene tests/fixture_branch_flag.win 41 room | grep -c 'instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=42')"
+
+check "diagnostic: popenv exit magic validates, then stops execution structured" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_branch_magic.win | grep -c 'STOPPED at stage 4: create: instance 0 (object 0) failed: popenv exit magic branch not supported')"
+
+check "diagnostic: magic branch structured line" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_branch_magic.win | grep -c 'VM-49: CODE 0, pc=0x000250, opcode=0xb6')"
+
 python3 tests/gen_fixture.py tests/fixture_link_scale.win --scene-link-scale
 check "scene: startup links beyond prior table ceilings and executes nested calls" \
     "$(printf 'scene: room 1 (GEN8 order), 3 placements\n  instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=42\n  instance 100002: object 1 create=1 step=41 draw=41 cc_calls=1 status=207\n  instance 100004: object 0 create=1 step=41 draw=41 cc_calls=1 status=142\n  draw commands (last frame): 10')" \
