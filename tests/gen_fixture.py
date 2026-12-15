@@ -620,7 +620,8 @@ def png_rgba(rows):
 
 def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap_rooms=False,
                 bad_insn=False, quote_name=False, stack_fail=False,
-                branch_flag=False, branch_magic=False, catalog_call=False):
+                branch_flag=False, branch_magic=False, catalog_call=False,
+                prefixed_script=False):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -791,6 +792,10 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
              'objD_Create', 'objD_BeginStep', 'objD_Step', 'objD_EndStep',
              'objD_DrawBegin', 'objD_Draw', 'objD_DrawEnd',
              'gml_RoomCC_boost', 'fixture_read_counter', 'objB_GameStart']
+    if prefixed_script:
+        # Documented naming: the script's CODE entry carries the prefix
+        # while the call's FUNC name does not.
+        names[15] = 'gml_Script_fixture_read_counter'
     var_specs = [('a_count', -1, 0, sites['a_count']),
                  ('b_count', -1, 1, sites['b_count']),
                  ('g_cc', -5, 2, sites['g_cc']),
@@ -1152,6 +1157,7 @@ if __name__ == '__main__':
             else build_scene(stack_fail=True) if sys.argv[2:] == ["--scene-stack-fail"]
             else build_scene(branch_flag=True) if sys.argv[2:] == ["--scene-branch-flag"]
             else build_scene(branch_magic=True) if sys.argv[2:] == ["--scene-branch-magic"]
+            else build_scene(prefixed_script=True) if sys.argv[2:] == ["--scene-prefixed-script"]
             else build_scene(catalog_call=True) if sys.argv[2:] == ["--scene-catalog-call"]
             else build())
     path = sys.argv[1] if len(sys.argv) > 1 else 'tests/fixture.win'
