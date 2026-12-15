@@ -142,6 +142,12 @@ check "diagnostic: os_get_language call runs through startup" \
     "1" \
     "$(./gmlrun diagnose tests/fixture_os_language.win | grep -c 'diagnostic completed')"
 
+python3 tests/gen_fixture.py tests/fixture_upper_bad.win --scene-upper-bad-arg
+
+check "diagnostic: string_upper is registered and rejects a non-string argument" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_upper_bad.win | grep -c 'VM-48: CODE 0, pc=0x000254, opcode=0xd9')"
+
 check "diagnostic: archive without a startup room stops at room stage" \
     "1" \
     "$(./gmlrun diagnose tests/fixture_v16linked.win | grep -c 'STOPPED at stage 2')"
