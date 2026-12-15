@@ -116,6 +116,34 @@ check "diagnostic: archive without a startup room stops at room stage" \
     "1" \
     "$(./gmlrun diagnose tests/fixture_v16linked.win | grep -c 'STOPPED at stage 2')"
 
+python3 tests/gen_fixture.py tests/fixture_bad_insn.win --scene-bad-insn
+python3 tests/gen_fixture.py tests/fixture_quote_name.win --scene-quote-name
+python3 tests/gen_fixture.py tests/fixture_stack_fail.win --scene-stack-fail
+
+check "diagnostic: structured reason for an unresolved call" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_diag_unresolved.win | grep -c 'VM-22: CODE 0, pc=0x000254, opcode=0xd9')"
+
+check "diagnostic: rejected instruction reports its code, entry and opcode" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_bad_insn.win | grep -c 'failed: instruction outside the linked v16 subset')"
+
+check "diagnostic: rejected instruction structured line" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_bad_insn.win | grep -c 'VM-27: CODE 0, pc=0x000250, opcode=0x7f')"
+
+check "diagnostic: quote-bearing synthetic name stays withheld" \
+    "0" \
+    "$(./gmlrun diagnose tests/fixture_quote_name.win | grep -c 'fixture_unimplemented')"
+
+check "diagnostic: quote-bearing name still yields the structured code" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_quote_name.win | grep -c 'VM-22: CODE 0, pc=0x000254, opcode=0xd9')"
+
+check "diagnostic: stack failure reports its code and opcode" \
+    "1" \
+    "$(./gmlrun diagnose tests/fixture_stack_fail.win | grep -c 'VM-20: CODE 0, pc=0x000250, opcode=0x9e')"
+
 python3 tests/gen_fixture.py tests/fixture_link_scale.win --scene-link-scale
 check "scene: startup links beyond prior table ceilings and executes nested calls" \
     "$(printf 'scene: room 1 (GEN8 order), 3 placements\n  instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=42\n  instance 100002: object 1 create=1 step=41 draw=41 cc_calls=1 status=207\n  instance 100004: object 0 create=1 step=41 draw=41 cc_calls=1 status=142\n  draw commands (last frame): 10')" \
