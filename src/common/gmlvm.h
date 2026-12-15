@@ -124,6 +124,8 @@ typedef struct {
     uint16_t name_len; /* unresolved call: name length only */
     int16_t argc;      /* unresolved call: argument count at the site */
     uint8_t prefixed;  /* unresolved call: name has the script prefix */
+    uint8_t reftype;   /* VM_ERR_VAR_REFERENCE: raw reference-type byte */
+    int16_t inst;      /* VM_ERR_VAR_REFERENCE: instruction's instance field */
 } VmFailure;
 
 int vm_get_failure(const Vm *vm, VmFailure *out);
