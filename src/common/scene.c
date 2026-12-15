@@ -66,6 +66,15 @@ static int bn_rectangle(Vm *vm, const VmVal *args, int argc, VmVal *ret,
     return 0;
 }
 
+/* The Steam client API is not integrated into this runner. */
+static int bn_steam_initialised(Vm *vm, const VmVal *args, int argc,
+                               VmVal *ret, void *ctx) {
+    (void)vm; (void)args; (void)ctx;
+    if (argc != 0) return -1;
+    *ret = vm_int(0);
+    return 0;
+}
+
 /* os_get_language: the public manual documents a two-letter ISO 639 code
    string, "en" for English. The runner reports English until a console
    language setting is wired in. */
@@ -189,6 +198,8 @@ int scene_register_draw_builtins(Vm *vm, SceneDrawSink *sink) {
         || vm_register_builtin(vm, "irandom_range", 2, bn_irandom_range, 0)
         || vm_register_builtin(vm, "variable_global_exists", 1,
                                bn_variable_global_exists, 0)
+        || vm_register_builtin(vm, "steam_initialised", 0,
+                               bn_steam_initialised, 0)
         || vm_register_builtin(vm, "os_get_language", 0, bn_os_get_language, 0)
         || vm_register_builtin(vm, "string_upper", 1, bn_string_upper, 0)
         || vm_register_builtin(vm, "os_get_region", 0, bn_os_get_region, 0)

@@ -624,7 +624,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                 prefixed_script=False, os_language=False,
                 upper_bad_arg=False, array_ref=False,
                 array_roundtrip=False, array_bad_target=False,
-                global_exists=False, random_calls=False, audio_chan=False):
+                global_exists=False, random_calls=False, audio_chan=False,
+                steam_status=False):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -763,6 +764,10 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         # string_upper needs a string; an integer argument must stop with
         # the builtin-failure code, not convert silently.
         ac.pushi16(1); ac.call('string_upper', 1); ac.popz()
+    if steam_status:
+        # A true result would increment the counter by one.
+        ac.call('steam_initialised', 0)
+        ac.pushi32(40); ac.add(); ac.pop(-1, 'a_count')
     if os_language:
         # Zero-argument public builtin whose result is discarded.
         ac.call('os_get_language', 0); ac.popz()
@@ -965,6 +970,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
             func_specs.append((n, sites[n]))
     if global_exists:
         func_specs.append(('variable_global_exists', sites['variable_global_exists']))
+    if steam_status:
+        func_specs.append(('steam_initialised', sites['steam_initialised']))
     if os_language:
         func_specs.append(('os_get_language', sites['os_get_language']))
         func_specs.append(('os_get_region', sites['os_get_region']))
@@ -1243,6 +1250,7 @@ if __name__ == '__main__':
             else build_scene(array_roundtrip=True) if sys.argv[2:] == ["--scene-array-roundtrip"]
             else build_scene(array_bad_target=True) if sys.argv[2:] == ["--scene-array-bad-target"]
             else build_scene(upper_bad_arg=True) if sys.argv[2:] == ["--scene-upper-bad-arg"]
+            else build_scene(steam_status=True) if sys.argv[2:] == ["--scene-steam-status"]
             else build_scene(os_language=True) if sys.argv[2:] == ["--scene-os-language"]
             else build_scene(catalog_call=True) if sys.argv[2:] == ["--scene-catalog-call"]
             else build())
