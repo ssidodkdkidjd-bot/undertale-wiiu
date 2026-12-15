@@ -232,6 +232,15 @@ The VM linker uses the following record layout and rules:
   runs without. Builtin variables use ID -6. A local reference without a
   chain fails explicitly as an unlinked variable.
 
+The [public container notes](https://pcy.ulyssis.be/undertale/unpacking-corrected)
+describe `SCPT` as a pointer list of script names and CODE indexes. For
+v16 CALL resolution the runner also checks this exact, case-sensitive
+resource name. Invalid records and ambiguous matches fail explicitly.
+When both the resource mapping and the existing CODE name resolve, they
+must agree; a registered builtin name cannot be replaced by an alias.
+A record with no code does not make a call executable. No extension module
+is loaded or inferred from the absence of a script match.
+
 The VM grows the variable, function and linked reference tables as needed
 (up to 32,768 variables, 16,384 functions and 1,048,576 sites). It sorts
 sites once at link time and uses binary lookup during dispatch. A synthetic
