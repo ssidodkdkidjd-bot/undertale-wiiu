@@ -192,6 +192,10 @@ const char *vm_failure_reason(VmErrorCode code) {
     case VM_ERR_ARRAY_TYPES: return "array store value type not supported";
     case VM_ERR_ARRAY_INDEX: return "array index out of range";
     case VM_ERR_DUP_EXTRA: return "dup with an extra count not supported";
+    case VM_ERR_BUILTIN_BAD_ARGS: return "invalid builtin arguments";
+    case VM_ERR_INI_ALREADY_OPEN: return "an INI document is already open";
+    case VM_ERR_INI_CLOSED: return "no INI document is open";
+    case VM_ERR_INI_NAME: return "INI logical name rejected";
     default: return "VM operation failed without a reason code";
     }
 }
@@ -779,8 +783,18 @@ static int vm_invoke_func(Vm *vm, int func_id, int self_inst,
         return vm_exec(vm, f->code_index, self_inst, args, argc, ret);
     if (f->fn) {
         int rc = f->fn(vm, args, argc, ret, f->ctx);
-        if (rc && vm->failure.code == VM_ERR_NONE)
-            return vm_fail(vm, VM_ERR_BUILTIN_FAILED, pc);
+        if (rc && vm->failure.code == VM_ERR_NONE) {
+            VmErrorCode code = VM_ERR_BUILTIN_FAILED;
+            switch (rc) {
+            case VM_BUILTIN_BAD_ARGS: code = VM_ERR_BUILTIN_BAD_ARGS; break;
+            case VM_BUILTIN_INI_ALREADY_OPEN: code = VM_ERR_INI_ALREADY_OPEN; break;
+            case VM_BUILTIN_INI_CLOSED: code = VM_ERR_INI_CLOSED; break;
+            case VM_BUILTIN_INI_NAME: code = VM_ERR_INI_NAME; break;
+            }
+            vm_fail(vm, code, pc);
+            vm->failure.builtin = (int16_t)vm_public_builtin_index(f->name);
+            return -1;
+        }
         return rc;
     }
     vm_fail(vm, VM_ERR_UNRESOLVED_FUNCTION, pc);
