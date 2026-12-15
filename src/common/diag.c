@@ -18,24 +18,6 @@ static void diag_line(DiagReport *r, const char *fmt, ...) {
     r->nlines++;
 }
 
-/* VM error strings are our own; only a few embed a script or function
-   name, which is game content. Replace every quoted span with a fixed
-   placeholder so a diagnostic line never carries one. */
-static void diag_sanitize(char *dst, size_t n, const char *src) {
-    size_t j = 0;
-    for (size_t i = 0; src[i] && j + 1 < n;) {
-        if (src[i] == '\'') {
-            const char *end = strchr(src + i + 1, '\'');
-            j += snprintf(dst + j, n - j, "[name withheld]");
-            i = end ? (size_t)(end - src) : strlen(src) - 1;
-            i++;
-        } else {
-            dst[j++] = src[i++];
-        }
-    }
-    dst[j] = 0;
-}
-
 static void diag_stop(DiagReport *r, int stage, const char *fmt, ...) {
     char body[DIAG_LINE_MAX];
     va_list ap;
@@ -48,10 +30,20 @@ static void diag_stop(DiagReport *r, int stage, const char *fmt, ...) {
 
 static void diag_vm_stop(DiagReport *r, Vm *vm, int stage, const char *what,
                          uint32_t a, int32_t b) {
-    char eb[160] = "event dispatch failed", san[160];
-    vm_get_error(vm, eb, sizeof eb);
-    diag_sanitize(san, sizeof san, eb);
-    diag_stop(r, stage, "%s %u (object %d) failed: %s", what, a, (int)b, san);
+    VmFailure failure;
+    if (!vm_get_failure(vm, &failure)) {
+        diag_stop(r, stage, "%s %u (object %d) failed: VM reason unavailable",
+                  what, a, (int)b);
+        return;
+    }
+    diag_stop(r, stage, "%s %u (object %d) failed: %s", what, a, (int)b,
+              vm_failure_reason(failure.code));
+    if (failure.opcode >= 0)
+        diag_line(r, "VM-%02u: CODE %d, pc=0x%06x, opcode=0x%02x",
+                  (unsigned)failure.code, (int)failure.entry, failure.pc,
+                  (unsigned)failure.opcode);
+    else
+        diag_line(r, "VM-%02u: pc=0x%06x", (unsigned)failure.code, failure.pc);
 }
 
 int diag_run(const void *data, size_t size, DiagReport *out) {
