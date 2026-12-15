@@ -116,6 +116,11 @@ check "diagnostic: archive without a startup room stops at room stage" \
     "1" \
     "$(./gmlrun diagnose tests/fixture_v16linked.win | grep -c 'STOPPED at stage 2')"
 
+python3 tests/gen_fixture.py tests/fixture_link_scale.win --scene-link-scale
+check "scene: startup links beyond prior table ceilings and executes nested calls" \
+    "$(printf 'scene: room 1 (GEN8 order), 3 placements\n  instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=42\n  instance 100002: object 1 create=1 step=41 draw=41 cc_calls=1 status=206\n  instance 100004: object 0 create=1 step=41 draw=41 cc_calls=1 status=142\n  draw commands (last frame): 10')" \
+    "$(./gmlrun scene tests/fixture_link_scale.win 41 room)"
+
 python3 tests/gen_fixture.py tests/fixture_startup.win --startup
 
 check "startup: two objects created, step+draw per object per frame" \
