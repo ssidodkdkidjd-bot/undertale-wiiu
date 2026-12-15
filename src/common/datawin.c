@@ -382,6 +382,8 @@ int dw_vari_def(const DwFile *dw, uint32_t index, DwRefDef *out) {
     if (!bk_in(b, e, 20))
         return -2;
     out->name = bk_u32(b, e);
+    out->instance_type = bk_i32(b, e + 4);
+    out->var_id = bk_i32(b, e + 8);
     out->occurrences = bk_u32(b, e + 12);
     out->first_address = bk_u32(b, e + 16);
     return 0;
