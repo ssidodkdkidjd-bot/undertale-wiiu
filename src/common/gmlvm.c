@@ -106,6 +106,7 @@ struct Vm {
     VmArrEnt *arr;   /* open-addressing table of array elements */
     uint32_t arr_cap, arr_n;
     uint32_t frame_serial;
+    int room_persistence_modified, room_creation_scope;
 };
 
 /* ---------------------------------------------------------------- values */
@@ -200,6 +201,9 @@ const char *vm_failure_reason(VmErrorCode code) {
     case VM_ERR_INI_SECTION_TYPE: return "INI section type rejected";
     case VM_ERR_INI_KEY_TYPE: return "INI key type rejected";
     case VM_ERR_INI_DEFAULT_TYPE: return "INI default type rejected";
+    case VM_ERR_ROOM_SCOPE: return "room change outside supported event scope";
+    case VM_ERR_ROOM_NEXT: return "no unambiguous next room in GEN8 order";
+    case VM_ERR_ROOM_CREATION_SELF: return "room creation code cannot use implicit instance state";
     default: return "VM operation failed without a reason code";
     }
 }
@@ -682,6 +686,37 @@ static int vm_arr_grow(Vm *vm) {
     return 0;
 }
 
+/* Only global array elements survive removal of every room instance.
+   Allocate before dropping any state so an allocation failure is explicit. */
+int vm_drop_room_instances(Vm *vm) {
+    if (vm->depth_guard || vm->sp || vm->env_sp) return -1;
+    VmArrEnt *remaining = NULL;
+    uint32_t count = 0;
+    if (vm->arr_cap) {
+        remaining = calloc(vm->arr_cap, sizeof *remaining);
+        if (!remaining) return -1;
+        for (uint32_t i = 0; i < vm->arr_cap; ++i) {
+            VmArrEnt *e = &vm->arr[i];
+            if (!e->used || e->owner != -2) continue;
+            uint32_t mask = vm->arr_cap - 1;
+            uint32_t j = vm_arr_hash(e->owner, e->var, e->index) & mask;
+            while (remaining[j].used) j = (j + 1) & mask;
+            remaining[j] = *e;
+            ++count;
+        }
+    }
+    free(vm->arr);
+    vm->arr = remaining;
+    vm->arr_n = count;
+    for (int i = 0; i < vm->ninsts; ++i) free(vm->insts[i].ivars);
+    vm->ninsts = 0;
+    return 0;
+}
+
+int vm_room_persistence_modified(const Vm *vm) {
+    return vm->room_persistence_modified;
+}
+
 static int vm_arr_set(Vm *vm, int32_t owner, int32_t var, int32_t index,
                       VmVal val, uint32_t pc) {
     VmArrEnt *e = vm_arr_find(vm, owner, var, index);
@@ -703,7 +738,11 @@ static int vm_arr_set(Vm *vm, int32_t owner, int32_t var, int32_t index,
 static int vm_arr_owner(Vm *vm, const VmFrame *fr, int64_t inst, uint32_t pc,
                         int32_t *owner) {
     if (inst == -5) { *owner = -2; return 0; }
-    if (inst == -1) { *owner = fr->self_inst >= 0 ? fr->self_inst : -1; return 0; }
+    if (inst == -1) {
+        if (vm->room_creation_scope) return vm_fail(vm, VM_ERR_ROOM_CREATION_SELF, pc);
+        *owner = fr->self_inst >= 0 ? fr->self_inst : -1;
+        return 0;
+    }
     if (inst == -7) { *owner = -16 - (int32_t)(fr->serial & 0x3FFFFFFF); return 0; }
     vm_fail(vm, VM_ERR_ARRAY_TARGET, pc);
     vm->failure.inst = (int16_t)inst;
@@ -712,6 +751,10 @@ static int vm_arr_owner(Vm *vm, const VmFrame *fr, int64_t inst, uint32_t pc,
 
 static VmVal vm_var_get(Vm *vm, VmFrame *fr, int var_id) {
     VmVar *v = &vm->vars[var_id];
+    if (vm->room_creation_scope && v->inst_type == -1) {
+        vm_fail(vm, VM_ERR_ROOM_CREATION_SELF, 0);
+        return vm_undef();
+    }
     if (v->is_local && fr) {
         if (var_id < fr->locals_cap && fr->locals[var_id].tag != VT_UNDEF)
             return fr->locals[var_id];
@@ -730,6 +773,13 @@ static VmVal vm_var_get(Vm *vm, VmFrame *fr, int var_id) {
 
 static void vm_var_set(Vm *vm, VmFrame *fr, int var_id, VmVal val) {
     VmVar *v = &vm->vars[var_id];
+    if (vm->room_creation_scope && v->inst_type == -1) {
+        vm_fail(vm, VM_ERR_ROOM_CREATION_SELF, 0);
+        return;
+    }
+    if (!v->is_local && v->inst_type != -5 &&
+        (!strcmp(v->name, "persistent") || !strcmp(v->name, "room_persistent")))
+        vm->room_persistence_modified = 1;
     if (v->is_local && fr) {
         if (var_id >= fr->locals_cap) {
             int nc = var_id + 16;
@@ -798,6 +848,8 @@ static int vm_invoke_func(Vm *vm, int func_id, int self_inst,
             case VM_BUILTIN_INI_SECTION_TYPE: code = VM_ERR_INI_SECTION_TYPE; break;
             case VM_BUILTIN_INI_KEY_TYPE: code = VM_ERR_INI_KEY_TYPE; break;
             case VM_BUILTIN_INI_DEFAULT_TYPE: code = VM_ERR_INI_DEFAULT_TYPE; break;
+            case VM_BUILTIN_ROOM_SCOPE: code = VM_ERR_ROOM_SCOPE; break;
+            case VM_BUILTIN_ROOM_NEXT: code = VM_ERR_ROOM_NEXT; break;
             }
             vm_fail(vm, code, pc);
             vm->failure.builtin = (int16_t)vm_public_builtin_index(f->name);
@@ -1322,6 +1374,13 @@ int vm_call_code_self(Vm *vm, int32_t code_index, int self_inst,
 int vm_call_code(Vm *vm, int32_t code_index, const VmVal *args, int argc,
                  VmVal *ret) {
     return vm_call_code_self(vm, code_index, -1, args, argc, ret);
+}
+
+int vm_call_room_code(Vm *vm, int32_t code_index, VmVal *ret) {
+    vm->room_creation_scope = 1;
+    int rc = vm_call_code(vm, code_index, NULL, 0, ret);
+    vm->room_creation_scope = 0;
+    return rc;
 }
 
 int vm_call_script(Vm *vm, const char *name, const VmVal *args, int argc,
