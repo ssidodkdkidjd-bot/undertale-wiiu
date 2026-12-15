@@ -119,9 +119,15 @@ typedef struct {
     uint32_t pc;       /* absolute archive offset for this failure site */
     int32_t entry;     /* CODE index for an executing/validated entry, or -1 */
     int16_t opcode;    /* instruction family byte if known, or -1 */
+    int16_t builtin;   /* public-builtin catalog index for
+                          VM_ERR_UNRESOLVED_FUNCTION, or -1 */
 } VmFailure;
 
 int vm_get_failure(const Vm *vm, VmFailure *out);
 const char *vm_failure_reason(VmErrorCode code);
+
+/* Public GameMaker builtin names from the runner's own catalog (public API
+   surface, never archive text); NULL when idx has no catalog entry. */
+const char *vm_public_builtin(int idx);
 
 #endif
