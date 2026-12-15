@@ -28,6 +28,14 @@ static void diag_stop(DiagReport *r, int stage, const char *fmt, ...) {
     diag_line(r, "STOPPED at stage %d: %s", stage, body);
 }
 
+static void diag_terminal(DiagReport *r) {
+    /* Preserve a terminal status even if the detail lines filled the report. */
+    if (r->nlines == DIAG_MAX_LINES) --r->nlines;
+    if (r->stop_stage >= 0)
+        diag_line(r, "terminal: halted at stage %d", r->stop_stage);
+    else diag_line(r, "terminal: completed");
+}
+
 static void diag_vm_stop(DiagReport *r, Vm *vm, int stage, const char *what,
                          uint32_t a, int32_t b) {
     VmFailure failure;
@@ -73,6 +81,7 @@ int diag_run(const void *data, size_t size, DiagReport *out) {
     memset(&dw, 0, sizeof dw); /* absent chunks read as zero counts */
     if (dw_open(&dw, data, size)) {
         diag_stop(out, 0, "open: not a readable WAD14/15/16 archive");
+        diag_terminal(out);
         return 0;
     }
     diag_line(out, "open: bytecode v%d, %u code entries, %u objects, %u rooms",
@@ -81,13 +90,16 @@ int diag_run(const void *data, size_t size, DiagReport *out) {
     Vm *vm = vm_create(&dw);
     if (!vm) {
         diag_stop(out, 1, "link: could not create the VM");
+        diag_terminal(out);
         return 0;
     }
     /* Resolve the same draw builtins a scene run provides, into a small
        throwaway sink: a Draw event calling them is not unsupported. */
     SceneDrawCmd cmds[8];
     uint32_t cmd_count = 0, cmd_dropped = 0;
-    SceneDrawSink sink = { cmds, 8, &cmd_count, &cmd_dropped, 0, {0}, 0, {0} };
+    SceneRoomFlow room_flow = { .dw = &dw, .current = -1, .pending = -1 };
+    SceneDrawSink sink = { .cmds = cmds, .cap = 8, .count = &cmd_count,
+                           .dropped = &cmd_dropped, .room = &room_flow };
     if (scene_register_draw_builtins(vm, &sink)) {
         diag_stop(out, 1, "link: could not register draw builtins");
         goto done;
@@ -121,7 +133,8 @@ int diag_run(const void *data, size_t size, DiagReport *out) {
     if (n > DIAG_MAX_INSTANCES)
         n = DIAG_MAX_INSTANCES;
 
-    int32_t objects[DIAG_MAX_INSTANCES];
+    room_flow.current = ri;
+    SceneObjectResult placements[DIAG_MAX_INSTANCES] = {0};
     int32_t creates[DIAG_MAX_INSTANCES];
     int32_t ccs[DIAG_MAX_INSTANCES];
     int slots[DIAG_MAX_INSTANCES];
@@ -136,7 +149,7 @@ int diag_run(const void *data, size_t size, DiagReport *out) {
                       i, inst.object_id);
             goto done;
         }
-        objects[i] = inst.object_id;
+        placements[i].object_index = inst.object_id;
         slots[i] = vm_instance_add(vm, inst.instance_id
                                    ? (int32_t)inst.instance_id
                                    : (int32_t)(i + 1));
@@ -166,29 +179,38 @@ int diag_run(const void *data, size_t size, DiagReport *out) {
         VmVal ret = vm_int(0);
         if (creates[i] >= 0
             && vm_call_code_self(vm, creates[i], slots[i], NULL, 0, &ret)) {
-            diag_vm_stop(out, vm, 4, "create: instance", i, objects[i]);
+            diag_vm_stop(out, vm, 4, "create: instance", i, placements[i].object_index);
             goto done;
         }
         if (ccs[i] >= 0
             && vm_call_code_self(vm, ccs[i], slots[i], NULL, 0, &ret)) {
-            diag_vm_stop(out, vm, 4, "creation code: instance", i, objects[i]);
+            diag_vm_stop(out, vm, 4, "creation code: instance", i, placements[i].object_index);
             goto done;
         }
     }
     diag_line(out, "create: %u instances created", n);
 
     for (uint32_t i = 0; i < n; i++) {
-        if (scene_game_start(&dw, vm, (uint32_t)objects[i], slots[i]) < 0) {
-            diag_vm_stop(out, vm, 4, "game start: instance", i, objects[i]);
+        if (scene_game_start(&dw, vm, (uint32_t)placements[i].object_index, slots[i]) < 0) {
+            diag_vm_stop(out, vm, 4, "game start: instance", i, placements[i].object_index);
             goto done;
         }
     }
 
+    diag_line(out, "room: initial lifecycle begin");
+    if (scene_room_entry_hooks(&room_flow, vm, placements, n)) {
+        if (room_flow.vm_failed)
+            diag_vm_stop(out, vm, 4, room_flow.failure, 0, -1);
+        else diag_stop(out, 4, "%s", room_flow.failure);
+        goto done;
+    }
+    diag_line(out, "room: initial lifecycle complete");
+    room_flow.allow_request = 1;
     for (uint32_t f = 0; f < DIAG_FRAMES; f++) {
         for (uint32_t i = 0; i < n; i++) {
             DwObjDef obj;
-            if (dw_objt_def(&dw, (uint32_t)objects[i], &obj)) {
-                diag_stop(out, 5, "frames: object %d unreadable", objects[i]);
+            if (dw_objt_def(&dw, (uint32_t)placements[i].object_index, &obj)) {
+                diag_stop(out, 5, "frames: object %d unreadable", placements[i].object_index);
                 goto done;
             }
             int32_t seq[6] = {
@@ -203,12 +225,25 @@ int diag_run(const void *data, size_t size, DiagReport *out) {
                 if (seq[k] < 0)
                     continue;
                 VmVal ret = vm_int(0);
-                if (vm_call_code_self(vm, seq[k], slots[i], NULL, 0, &ret)) {
-                    diag_vm_stop(out, vm, 5, "frames: frame", f, objects[i]);
+                if (vm_call_code_self(vm, seq[k], (int)i, NULL, 0, &ret)) {
+                    diag_vm_stop(out, vm, 5, "frames: frame", f, placements[i].object_index);
                     goto done;
                 }
+                if (room_flow.pending >= 0) goto room_change;
             }
         }
+        continue;
+room_change:
+        diag_line(out, "room: deferred transition begin");
+        if (scene_room_commit(&room_flow, vm, placements, &n, DIAG_MAX_INSTANCES) < 0) {
+            if (room_flow.vm_failed)
+                diag_vm_stop(out, vm, 5, room_flow.failure, f, -1);
+            else diag_stop(out, 5, "%s", room_flow.failure);
+            goto done;
+        }
+        diag_line(out, "room: completed one deferred transition");
+        cmd_count = 0;
+        sink.color = 0;
     }
     diag_line(out, "frames: %d frames dispatched for %u instances",
               DIAG_FRAMES, n);
@@ -216,6 +251,7 @@ int diag_run(const void *data, size_t size, DiagReport *out) {
               "in the first %d frames", DIAG_FRAMES);
 done:
     vm_destroy(vm);
+    diag_terminal(out);
     return 0;
 }
 
