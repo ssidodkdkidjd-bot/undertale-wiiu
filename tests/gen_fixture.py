@@ -107,8 +107,8 @@ def build():
     add.ret()
 
     main = Asm()
-    main.pushi16(40)
     main.pushi16(2)
+    main.pushi16(40)
     main.call(2, 'gml_Script_add')
     main.pushcst_i32(7)
     main.mul()
@@ -397,8 +397,7 @@ def build_v16_linked():
     the final next value is stale and must be ignored. g_x's chain starts at
     its highest-address site and links backwards, exercising negative
     displacements, and its final link points out of bounds on purpose.
-    Encoding verified on a real v16 file (204k sites, 100% consistent);
-    see docs/format.md.
+    See docs/format.md for the implemented layout.
     """
     def chunk(tag, data):
         return struct.pack('<4sI', tag, len(data)) + data
@@ -485,7 +484,7 @@ def build_v16_linked():
 
     add2.pushref(0xC1, -7, 'argument0')
     add2.pushref(0xC1, -7, 'argument1')
-    add2.add()
+    add2.buf += bytes((0, 0, 0x22, 0x0D))  # argument0 - argument1
     add2.ret()
 
     localuse.pushi32(5)
@@ -495,13 +494,13 @@ def build_v16_linked():
     localuse.add()
     localuse.ret()
 
-    main2.pushi32(20)
-    main2.pushi32(22)
-    main2.call('gml_Script_add2', argc=2)
+    main2.pushi32(22)  # argument 1 pushed first
+    main2.pushi32(64)  # argument 0 is on top
+    main2.call('gml_Script_sub2', argc=2)
     main2.ret()
 
     names = ['gml_Script_inc', 'gml_Script_f1', 'gml_Script_f2', 'v16_main',
-             'v16_selfvar', 'v16_badtype', 'v16_local', 'gml_Script_add2',
+             'v16_selfvar', 'v16_badtype', 'v16_local', 'gml_Script_sub2',
              'v16_localuse', 'v16_main2']
     var_specs = [  # name, instance_type, var_id, chain order (entry, buf off)
         ('g_x', -5, 0, [sites['g_x'][2], sites['g_x'][0], sites['g_x'][1]]),
@@ -515,11 +514,11 @@ def build_v16_linked():
         ('gml_Script_f1', sites['gml_Script_f1']),
         ('gml_Script_f2', sites['gml_Script_f2']),
         ('gml_Script_inc', sites['gml_Script_inc']),
-        ('gml_Script_add2', sites['gml_Script_add2']),
+        ('gml_Script_sub2', sites['gml_Script_sub2']),
     ]
     # Documented CodeLocals metadata (debugger-only; execution uses chains)
     codelocals = [
-        ('gml_Script_add2', ['argument0', 'argument1']),
+        ('gml_Script_sub2', ['argument0', 'argument1']),
         ('v16_localuse', ['l_tmp']),
     ]
     stale_link = {'g_x': 0x7FFF00}  # final next: nonzero, out of bounds
@@ -574,7 +573,7 @@ def build_v16_linked():
     for i, b in enumerate(builders):
         rec = code_hdr + 20 * i
         struct.pack_into('<I', code_body, rec, name_ptr[names[i]])
-        if names[i] == 'gml_Script_add2':
+        if names[i] == 'gml_Script_sub2':
             struct.pack_into('<H', code_body, rec + 10, 2)  # declared args
 
     # VARI
@@ -742,8 +741,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         ac.call('randomize', 0); ac.popz()
         ac.pushi32(5); ac.call('irandom', 1); ac.popz()
         ac.pushi32(1); ac.call('random', 1); ac.popz()
-        ac.pushi32(2); ac.pushi32(4); ac.call('irandom_range', 2); ac.popz()
-        ac.pushi32(0); ac.pushi32(1); ac.call('random_range', 2); ac.popz()
+        ac.pushi32(4); ac.pushi32(2); ac.call('irandom_range', 2); ac.popz()
+        ac.pushi32(1); ac.pushi32(0); ac.call('random_range', 2); ac.popz()
     if global_exists:
         # g_probe is stored, fixture_missing_global never is. STRG indexes 0
         # and 1 hold those two names (all_names is ordered for this flag).
@@ -771,33 +770,39 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         # STRG prefix (below): two logical names, section, key, test values.
         def open_ini(index):
             ac.pushstr(index); ac.call('ini_open', 1); ac.popz()
-        if ini_case in ('reads', 'double', 'write'):
+        if ini_case in ('reads', 'double', 'write', 'arity', 'section', 'key', 'default'):
             open_ini(0)
         if ini_case == 'reads':
-            ac.pushstr(2); ac.pushstr(3); ac.pushi32(12)
+            ac.pushi32(12); ac.pushstr(3); ac.pushstr(2)
             ac.call('ini_read_real', 3)
-            ac.pushstr(2); ac.pushstr(3); ac.call('ini_key_exists', 2); ac.add()
+            ac.pushstr(3); ac.pushstr(2); ac.call('ini_key_exists', 2); ac.add()
             ac.pushstr(2); ac.call('ini_section_exists', 1); ac.add()
-            ac.pushstr(2); ac.pushstr(3); ac.pushstr(4)
+            ac.pushstr(4); ac.pushstr(3); ac.pushstr(2)
             ac.call('ini_read_string', 3); ac.call('string_upper', 1)
             ac.pushstr(5); ac.eq_strings(); ac.add()
             ac.call('ini_close', 0); ac.call('string_upper', 1)
             ac.pushstr(6); ac.eq_strings(); ac.add()
             open_ini(1)
-            ac.pushstr(2); ac.pushstr(3); ac.pushi32(7)
+            ac.pushi32(7); ac.pushstr(3); ac.pushstr(2)
             ac.call('ini_read_real', 3); ac.add(); ac.pop(-1, 'a_count')
             ac.call('ini_close', 0); ac.popz()
         elif ini_case == 'double':
             open_ini(1)
         elif ini_case == 'closed':
-            ac.pushstr(2); ac.pushstr(3); ac.pushi32(1)
+            ac.pushi32(1); ac.pushstr(3); ac.pushstr(2)
             ac.call('ini_read_real', 3); ac.popz()
         elif ini_case == 'path':
             open_ini(7)
         elif ini_case == 'type':
             ac.pushi32(1); ac.call('ini_open', 1); ac.popz()
+        elif ini_case in ('arity', 'section', 'key', 'default'):
+            if ini_case != 'arity':
+                ac.pushstr(4) if ini_case == 'default' else ac.pushi32(12)
+            ac.pushi32(1) if ini_case == 'key' else ac.pushstr(3)
+            ac.pushi32(1) if ini_case == 'section' else ac.pushstr(2)
+            ac.call('ini_read_real', 2 if ini_case == 'arity' else 3); ac.popz()
         elif ini_case == 'write':
-            ac.pushstr(2); ac.pushstr(3); ac.pushstr(4)
+            ac.pushstr(4); ac.pushstr(3); ac.pushstr(2)
             ac.call('ini_write_string', 3); ac.popz()
     if steam_status:
         # A true result would increment the counter by one.
@@ -826,13 +831,13 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
     ast.pop(-1, 'a_count'); ast.pushi16(0); ast.ret()
     adr.pushi32(0x32C864)  # GML color (red in the low byte)
     adr.call('draw_set_color', 1); adr.popz()
-    adr.pushref(0xC3, -1, 'a_count'); adr.pushi32(10)
+    adr.pushi16(0); adr.pushi32(40)
     adr.pushref(0xC3, -1, 'a_count'); adr.pushi32(30); adr.add()
-    adr.pushi32(40); adr.pushi16(0)
+    adr.pushi32(10); adr.pushref(0xC3, -1, 'a_count')
     adr.call('draw_rectangle', 5); adr.popz()
     adr.pushi32(0xFFFFFF)  # c_white: draw_sprite tint is the identity
     adr.call('draw_set_color', 1); adr.popz()
-    adr.pushi16(0); adr.pushi16(0); adr.pushi32(60); adr.pushi32(120)
+    adr.pushi32(120); adr.pushi32(60); adr.pushi16(0); adr.pushi16(0)
     adr.call('draw_sprite', 4); adr.popz()
     adr.pushref(0xC3, -1, 'a_count'); adr.ret()
     bc.pushi32(1); bc.pop(-1, 'b_count'); bc.pushi16(0); bc.ret()
@@ -840,10 +845,10 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
     bst.pop(-1, 'b_count'); bst.pushi16(0); bst.ret()
     bdr.pushi32(0xC86432)
     bdr.call('draw_set_color', 1); bdr.popz()
-    bdr.pushref(0xC3, -1, 'b_count'); bdr.pushi32(150); bdr.sub()
-    bdr.pushi32(80)
+    bdr.pushi16(0); bdr.pushi32(110)
     bdr.pushref(0xC3, -1, 'b_count'); bdr.pushi32(120); bdr.sub()
-    bdr.pushi32(110); bdr.pushi16(0)
+    bdr.pushi32(80)
+    bdr.pushref(0xC3, -1, 'b_count'); bdr.pushi32(150); bdr.sub()
     bdr.call('draw_rectangle', 5); bdr.popz()
     bdr.pushref(0xC3, -1, 'b_count'); bdr.ret()
     cc.pushi32(1); cc.pop(-5, 'g_cc'); cc.pushi16(0); cc.ret()
@@ -1063,7 +1068,7 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
             struct.pack_into('<I', room, cur + 28, 0xFFFFFFFF)
             struct.pack_into('<f', room, cur + 32, 0.0)
             struct.pack_into('<I', room, cur + 36, 0xFFFFFFFF)  # extra v16
-            # word; 0xFFFFFFFF mirrors the checked archive, not a requirement
+            # word; the synthetic fixture chooses 0xFFFFFFFF.
             cur += 40
 
     # ---- SPRT/TPAG/TXTR: one sprite on one synthetic PNG page ----
@@ -1296,7 +1301,8 @@ if __name__ == '__main__':
             else build_scene(upper_bad_arg=True) if sys.argv[2:] == ["--scene-upper-bad-arg"]
             else build_scene(ini_case=sys.argv[2][12:])
                  if sys.argv[2:] in [["--scene-ini-" + case] for case in
-                                     ("reads", "double", "closed", "path", "type", "write")]
+                                     ("reads", "double", "closed", "path", "type", "write",
+                                      "arity", "section", "key", "default")]
             else build_scene(steam_status=True) if sys.argv[2:] == ["--scene-steam-status"]
             else build_scene(os_language=True) if sys.argv[2:] == ["--scene-os-language"]
             else build_scene(catalog_call=True) if sys.argv[2:] == ["--scene-catalog-call"]

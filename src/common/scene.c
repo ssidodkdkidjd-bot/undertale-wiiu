@@ -227,8 +227,9 @@ static int bn_ini_close(Vm *vm, const VmVal *args, int argc, VmVal *ret,
 }
 
 static int ini_read_check(Vm *vm, const VmVal *args, int argc, DrawSink *s) {
-    if (argc != 3 || !vm_string(vm, args[0]) || !vm_string(vm, args[1]))
-        return VM_BUILTIN_BAD_ARGS;
+    if (argc != 3) return VM_BUILTIN_INI_READ_COUNT;
+    if (!vm_string(vm, args[0])) return VM_BUILTIN_INI_SECTION_TYPE;
+    if (!vm_string(vm, args[1])) return VM_BUILTIN_INI_KEY_TYPE;
     return s->ini_open ? 0 : VM_BUILTIN_INI_CLOSED;
 }
 
@@ -237,7 +238,7 @@ static int bn_ini_read_real(Vm *vm, const VmVal *args, int argc, VmVal *ret,
     int rc = ini_read_check(vm, args, argc, ctx);
     if (rc) return rc;
     if (args[2].tag != VT_I32 && args[2].tag != VT_I64 &&
-        args[2].tag != VT_F64) return VM_BUILTIN_BAD_ARGS;
+        args[2].tag != VT_F64) return VM_BUILTIN_INI_DEFAULT_TYPE;
     *ret = args[2];
     return 0;
 }
@@ -246,7 +247,7 @@ static int bn_ini_read_string(Vm *vm, const VmVal *args, int argc, VmVal *ret,
                               void *ctx) {
     int rc = ini_read_check(vm, args, argc, ctx);
     if (rc) return rc;
-    if (!vm_string(vm, args[2])) return VM_BUILTIN_BAD_ARGS;
+    if (!vm_string(vm, args[2])) return VM_BUILTIN_INI_DEFAULT_TYPE;
     *ret = args[2];
     return 0;
 }

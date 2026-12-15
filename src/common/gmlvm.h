@@ -31,6 +31,10 @@ enum {
     VM_BUILTIN_INI_ALREADY_OPEN = -3,
     VM_BUILTIN_INI_CLOSED = -4,
     VM_BUILTIN_INI_NAME = -5,
+    VM_BUILTIN_INI_READ_COUNT = -6,
+    VM_BUILTIN_INI_SECTION_TYPE = -7,
+    VM_BUILTIN_INI_KEY_TYPE = -8,
+    VM_BUILTIN_INI_DEFAULT_TYPE = -9,
 };
 
 typedef int (*VmBuiltinFn)(Vm *vm, const VmVal *args, int argc, VmVal *ret,
@@ -131,6 +135,10 @@ typedef enum {
     VM_ERR_INI_ALREADY_OPEN = 56,
     VM_ERR_INI_CLOSED = 57,
     VM_ERR_INI_NAME = 58,
+    VM_ERR_INI_READ_COUNT = 59,
+    VM_ERR_INI_SECTION_TYPE = 60,
+    VM_ERR_INI_KEY_TYPE = 61,
+    VM_ERR_INI_DEFAULT_TYPE = 62,
 } VmErrorCode;
 
 typedef struct {

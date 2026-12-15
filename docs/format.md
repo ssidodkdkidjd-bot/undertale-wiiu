@@ -239,8 +239,10 @@ room fixture exercises startup with larger tables and verifies the same
 instance results as the small fixture. The ceilings bound storage, not
 available console memory or shipped-game compatibility.
 
-Structural consistency is not runtime proof: calling conventions and
-argument counts remain to be verified. Event dispatch order inside a
+`CALL` pops argument 0 first. The caller therefore pushes the last
+argument first, as described in the public
+[instruction reference](https://docs.rs/libgm/latest/libgm/gml/instruction/enum.Instruction.html).
+An original synthetic subtraction distinguishes this order from its reverse. Event dispatch order inside a
 frame is documented (see the scene runner section below) and is covered
 by synthetic fixtures only, not by any shipped game.
 

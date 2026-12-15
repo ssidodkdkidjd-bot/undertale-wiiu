@@ -70,13 +70,13 @@ check "v16 linked: unsupported reference type is explicit" \
 
 check "v16 linked: locals and arguments run" \
     "= 42" \
-    "$(./gmlrun call tests/fixture_v16linked.win gml_Script_add2 20 22)"
+    "$(./gmlrun call tests/fixture_v16linked.win gml_Script_sub2 64 22)"
 
 check "v16 linked: local store and load round trip" \
     "= 42" \
     "$(./gmlrun call tests/fixture_v16linked.win v16_localuse)"
 
-check "v16 linked: caller passes arguments by stack" \
+check "v16 linked: CALL pops argument zero first (subtraction)" \
     "= 42" \
     "$(./gmlrun call tests/fixture_v16linked.win v16_main2)"
 
@@ -142,18 +142,22 @@ check "scene: Steam status is false with no Steam integration" \
     "1" \
     "$(./gmlrun scene tests/fixture_steam_status.win 41 room | grep -c 'instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=81$')"
 
-for ini_case in reads double closed path type write; do
+for ini_case in reads double closed path type write arity section key default; do
     python3 tests/gen_fixture.py "tests/fixture_ini_$ini_case.win" "--scene-ini-$ini_case"
 done
 check "scene: INI returns typed defaults, false existence checks and empty close text" \
     "1" \
     "$(./gmlrun scene tests/fixture_ini_reads.win 41 room | grep -c 'instance 100001: object 0 create=1 step=41 draw=41 cc_calls=0 status=62$')"
-for ini_case in double closed path type; do
+for ini_case in double closed path type arity section key default; do
     case "$ini_case" in
         double) code=56; builtin=ini_open ;;
         closed) code=57; builtin=ini_read_real ;;
         path) code=58; builtin=ini_open ;;
         type) code=55; builtin=ini_open ;;
+        arity) code=59; builtin=ini_read_real ;;
+        section) code=60; builtin=ini_read_real ;;
+        key) code=61; builtin=ini_read_real ;;
+        default) code=62; builtin=ini_read_real ;;
     esac
     output=$(./gmlrun diagnose "tests/fixture_ini_$ini_case.win")
     check "diagnostic: INI rejects $ini_case with fixed reason" "1" \
