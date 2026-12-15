@@ -625,7 +625,7 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                 upper_bad_arg=False, array_ref=False,
                 array_roundtrip=False, array_bad_target=False,
                 global_exists=False, random_calls=False, audio_chan=False,
-                steam_status=False):
+                steam_status=False, ini_case=None):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -688,6 +688,9 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
 
         def ret(self, t=2):
             self.buf += bytes((0, 0, t, 0x9C))
+
+        def eq_strings(self):
+            self.buf += bytes((0, 3, 0x66, 0x15))
 
         def branch_flag(self, off):
             # Documented Int23 displacement with the bit-23 flag set:
@@ -764,6 +767,38 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
         # string_upper needs a string; an integer argument must stop with
         # the builtin-failure code, not convert silently.
         ac.pushi16(1); ac.call('string_upper', 1); ac.popz()
+    if ini_case:
+        # STRG prefix (below): two logical names, section, key, test values.
+        def open_ini(index):
+            ac.pushstr(index); ac.call('ini_open', 1); ac.popz()
+        if ini_case in ('reads', 'double', 'write'):
+            open_ini(0)
+        if ini_case == 'reads':
+            ac.pushstr(2); ac.pushstr(3); ac.pushi32(12)
+            ac.call('ini_read_real', 3)
+            ac.pushstr(2); ac.pushstr(3); ac.call('ini_key_exists', 2); ac.add()
+            ac.pushstr(2); ac.call('ini_section_exists', 1); ac.add()
+            ac.pushstr(2); ac.pushstr(3); ac.pushstr(4)
+            ac.call('ini_read_string', 3); ac.call('string_upper', 1)
+            ac.pushstr(5); ac.eq_strings(); ac.add()
+            ac.call('ini_close', 0); ac.call('string_upper', 1)
+            ac.pushstr(6); ac.eq_strings(); ac.add()
+            open_ini(1)
+            ac.pushstr(2); ac.pushstr(3); ac.pushi32(7)
+            ac.call('ini_read_real', 3); ac.add(); ac.pop(-1, 'a_count')
+            ac.call('ini_close', 0); ac.popz()
+        elif ini_case == 'double':
+            open_ini(1)
+        elif ini_case == 'closed':
+            ac.pushstr(2); ac.pushstr(3); ac.pushi32(1)
+            ac.call('ini_read_real', 3); ac.popz()
+        elif ini_case == 'path':
+            open_ini(7)
+        elif ini_case == 'type':
+            ac.pushi32(1); ac.call('ini_open', 1); ac.popz()
+        elif ini_case == 'write':
+            ac.pushstr(2); ac.pushstr(3); ac.pushstr(4)
+            ac.call('ini_write_string', 3); ac.popz()
     if steam_status:
         # A true result would increment the counter by one.
         ac.call('steam_initialised', 0)
@@ -970,6 +1005,12 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
             func_specs.append((n, sites[n]))
     if global_exists:
         func_specs.append(('variable_global_exists', sites['variable_global_exists']))
+    if ini_case:
+        for n in ('ini_open', 'ini_close', 'ini_read_real', 'ini_read_string',
+                  'ini_key_exists', 'ini_section_exists', 'ini_write_string',
+                  'string_upper'):
+            if n in sites:
+                func_specs.append((n, sites[n]))
     if steam_status:
         func_specs.append(('steam_initialised', sites['steam_initialised']))
     if os_language:
@@ -1060,6 +1101,9 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
 
     all_names = list(dict.fromkeys((['g_probe', 'fixture_missing_global']
                                     if global_exists else [])
+                                   + (['one.ini', 'two.ini', 'Options', 'User',
+                                       'guest', 'GUEST', '', '../no.ini']
+                                      if ini_case else [])
                                    + names + [v[0] for v in var_specs]
                                    + [b[0] for b in bindings]
                                    + [f[0] for f in func_specs]
@@ -1250,6 +1294,9 @@ if __name__ == '__main__':
             else build_scene(array_roundtrip=True) if sys.argv[2:] == ["--scene-array-roundtrip"]
             else build_scene(array_bad_target=True) if sys.argv[2:] == ["--scene-array-bad-target"]
             else build_scene(upper_bad_arg=True) if sys.argv[2:] == ["--scene-upper-bad-arg"]
+            else build_scene(ini_case=sys.argv[2][12:])
+                 if sys.argv[2:] in [["--scene-ini-" + case] for case in
+                                     ("reads", "double", "closed", "path", "type", "write")]
             else build_scene(steam_status=True) if sys.argv[2:] == ["--scene-steam-status"]
             else build_scene(os_language=True) if sys.argv[2:] == ["--scene-os-language"]
             else build_scene(catalog_call=True) if sys.argv[2:] == ["--scene-catalog-call"]
