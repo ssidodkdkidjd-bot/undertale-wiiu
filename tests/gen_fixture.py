@@ -621,7 +621,7 @@ def png_rgba(rows):
 def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap_rooms=False,
                 bad_insn=False, quote_name=False, stack_fail=False,
                 branch_flag=False, branch_magic=False, catalog_call=False,
-                prefixed_script=False):
+                prefixed_script=False, os_language=False):
     """Assemble a v16 fixture with binary OBJT event bindings.
 
     Four objects in the verified OBJT layout (44-byte prefix, 36-byte
@@ -712,6 +712,9 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
     if unresolved:
         # Synthetic non-catalog name: the report must withhold it.
         ac.pushi16(1); ac.call('fixture_private_sound', 1); ac.popz()
+    if os_language:
+        # Zero-argument public builtin whose result is discarded.
+        ac.call('os_get_language', 0); ac.popz()
     if catalog_call:
         # Public catalog builtin: the report may name it.
         ac.pushi16(1); ac.call('audio_play_sound', 1); ac.popz()
@@ -894,6 +897,8 @@ def build_scene(unresolved=False, link_scale=False, unresolved_start=False, swap
                   ('fixture_read_counter', sites['fixture_read_counter'])]
     if unresolved:
         func_specs.append(('fixture_private_sound', sites['fixture_private_sound']))
+    if os_language:
+        func_specs.append(('os_get_language', sites['os_get_language']))
     if catalog_call:
         func_specs.append(('audio_play_sound', sites['audio_play_sound']))
     if unresolved_start:
@@ -1158,6 +1163,7 @@ if __name__ == '__main__':
             else build_scene(branch_flag=True) if sys.argv[2:] == ["--scene-branch-flag"]
             else build_scene(branch_magic=True) if sys.argv[2:] == ["--scene-branch-magic"]
             else build_scene(prefixed_script=True) if sys.argv[2:] == ["--scene-prefixed-script"]
+            else build_scene(os_language=True) if sys.argv[2:] == ["--scene-os-language"]
             else build_scene(catalog_call=True) if sys.argv[2:] == ["--scene-catalog-call"]
             else build())
     path = sys.argv[1] if len(sys.argv) > 1 else 'tests/fixture.win'
