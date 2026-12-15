@@ -1,11 +1,12 @@
 /* Binary scene runner: binds object Create/Step/Draw events from the
    data.win OBJT chunk (verified layout, docs/format.md) and dispatches
    them to instances placed explicitly or read from the ROOM chunk's
-   pointer table (verified). Per frame, the Step and Draw event lists
+   pointer table (verified). Several placements of the same object are
+   supported: each placement gets a VM instance slot with isolated
+   self-variable storage. Per frame, the Step and Draw event lists
    run in the documented subtype order (Step 1 begin, 0 normal, 2 end;
-   Draw 72 begin, 0 normal, 73 end), not list order. One placement per
-   object index; per-object instance variables live in the VM's
-   self-core storage. */
+   Draw 72 begin, 0 normal, 73 end), not list order. Instance variables
+   (InstanceType -1) live in per-instance storage; globals stay shared. */
 #ifndef GML_SCENE_H
 #define GML_SCENE_H
 
