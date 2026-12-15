@@ -216,7 +216,7 @@ int vm_get_failure(const Vm *vm, VmFailure *out) {
 }
 
 static int vm_fail(Vm *vm, VmErrorCode code, uint32_t pc) {
-    vm->failure = (VmFailure){code, pc, -1, -1, -1};
+    vm->failure = (VmFailure){code, pc, -1, -1, -1, 0, 0, 0};
     snprintf(vm->error, sizeof vm->error, "%s (pc=0x%06x)",
              vm_failure_reason(code), pc);
     return -1;
@@ -224,7 +224,7 @@ static int vm_fail(Vm *vm, VmErrorCode code, uint32_t pc) {
 
 static void vm_clear_error(Vm *vm) {
     vm->error[0] = 0;
-    vm->failure = (VmFailure){VM_ERR_NONE, 0, -1, -1, -1};
+    vm->failure = (VmFailure){VM_ERR_NONE, 0, -1, -1, -1, 0, 0, 0};
 }
 
 static void vm_annotate_entry(Vm *vm, int32_t entry, uint32_t start,
@@ -417,6 +417,33 @@ static int vm_compare_sites(const void *av, const void *bv) {
     return a->kind - b->kind;
 }
 
+/* Public tooling documents that a GML script's CODE entry carries the
+   "gml_Script_" prefix while a call's FUNC name may or may not. Try the
+   exact name, then the prefixed form, then the unprefixed form. */
+#define VM_SCRIPT_PREFIX "gml_Script_"
+static int32_t vm_find_code_exact(DwFile *dw, const char *name) {
+    for (uint32_t c = 0; c < dw->code_count; c++) {
+        DwCodeEntry ce;
+        if (dw_code_entry(dw, c, &ce)) break;
+        const char *cn = dw_str(dw, ce.name);
+        if (cn && strcmp(cn, name) == 0) return (int32_t)c;
+    }
+    return -1;
+}
+
+static int32_t vm_find_script_code(DwFile *dw, const char *name) {
+    int32_t c = vm_find_code_exact(dw, name);
+    if (c >= 0) return c;
+    const size_t pl = sizeof VM_SCRIPT_PREFIX - 1;
+    if (strncmp(name, VM_SCRIPT_PREFIX, pl) == 0)
+        return name[pl] ? vm_find_code_exact(dw, name + pl) : -1;
+    char buf[256];
+    if (strlen(name) + pl >= sizeof buf) return -1;
+    memcpy(buf, VM_SCRIPT_PREFIX, pl);
+    strcpy(buf + pl, name);
+    return vm_find_code_exact(dw, buf);
+}
+
 static int vm_finish_link(Vm *vm) {
     if (vm->nsites > 1) {
         qsort(vm->sites, (size_t)vm->nsites, sizeof *vm->sites, vm_compare_sites);
@@ -520,17 +547,7 @@ int vm_link(Vm *vm) {
             const char *fname = dw_str(dw, rd.name);
             if (!fname)
                 return vm_fail(vm, VM_ERR_FUNC_NAME, i);
-            int32_t code_index = -1;
-            for (uint32_t c = 0; c < dw->code_count; c++) {
-                DwCodeEntry ce;
-                if (dw_code_entry(dw, c, &ce))
-                    break;
-                const char *cn = dw_str(dw, ce.name);
-                if (cn && strcmp(cn, fname) == 0) {
-                    code_index = (int32_t)c;
-                    break;
-                }
-            }
+            int32_t code_index = vm_find_script_code(dw, fname);
             int id = vm_add_func(vm, fname, 0, 0, 0, code_index);
             if (id < 0)
                 return -1;
@@ -568,17 +585,7 @@ int vm_link(Vm *vm) {
         const char *fname = dw_str(dw, rd.name);
         if (!fname)
             break;
-        int32_t code_index = -1;
-        for (uint32_t c = 0; c < dw->code_count; c++) {
-            DwCodeEntry ce;
-            if (dw_code_entry(dw, c, &ce))
-                break;
-            const char *cn = dw_str(dw, ce.name);
-            if (cn && strcmp(cn, fname) == 0) {
-                code_index = (int32_t)c;
-                break;
-            }
-        }
+        int32_t code_index = vm_find_script_code(dw, fname);
         int id = vm_add_func(vm, fname, 0, 0, 0, code_index);
         if (id < 0)
             return -1;
@@ -712,6 +719,11 @@ static int vm_invoke_func(Vm *vm, int func_id, int self_inst,
     }
     vm_fail(vm, VM_ERR_UNRESOLVED_FUNCTION, pc);
     vm->failure.builtin = (int16_t)vm_public_builtin_index(f->name);
+    /* Name-free facts only: shape of the call, never its text. */
+    vm->failure.name_len = (uint16_t)strlen(f->name);
+    vm->failure.argc = (int16_t)argc;
+    vm->failure.prefixed = strncmp(f->name, VM_SCRIPT_PREFIX,
+                                   sizeof VM_SCRIPT_PREFIX - 1) == 0;
     snprintf(vm->error, sizeof vm->error,
              "unresolved function '%s' (pc=0x%06x)", f->name, pc);
     return -1;
